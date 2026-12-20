@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Toobit TA — داشبورد تحلیل تکنیکال
 
-## Getting Started
+داشبورد Next.js برای تحلیل خودکار **۱۰۰ ارز برتر قابل معامله در Toobit**، به‌صورت کاملاً جدا برای **اسپات** و **فیوچرز (USDT-M)**.
+فقط دو روش تحلیل دارد: **تشخیص روند + خط روند** و **حمایت/مقاومت**. هیچ اندیکاتور دیگری، هیچ سیگنال خرید/فروش و هیچ ثبت سفارشی وجود ندارد.
 
-First, run the development server:
+## اجرا
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.local.example .env.local   # کلیدها را وارد کنید (برای داده‌های عمومی لازم نیست)
+npm run dev                         # http://localhost:3000
+# یا
+npm run build && npm start
+npm test                            # تست الگوریتم‌ها
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> سرور برنامه باید به `https://api.toobit.com` و مرورگر به `wss://stream.toobit.com` دسترسی داشته باشد.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## ساختار
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```
+src/
+  app/
+    [market]/page.tsx              داشبورد هر بازار (/spot ، /futures)
+    [market]/[symbol]/page.tsx     صفحه اختصاصی ارز
+    api/markets/[market]/route.ts  ۱۰۰ بازار برتر (سرور)
+    api/klines/route.ts            کندل‌ها (سرور، کش تا بسته‌شدن کندل)
+    api/analysis/route.ts          تحلیل دسته‌ای برای داشبورد
+  lib/
+    config.ts                      تنظیمات سمت سرور (server-only؛ کلیدها هرگز به مرورگر نمی‌رسند)
+    toobit/rest.ts                 کلاینت REST عمومی + Rate limiter
+    toobit/markets.ts              انتخاب ۱۰۰ ارز برتر (حذف تکراری‌ها، استیبل‌کوین‌ها، توکن‌های اهرمی)
+    toobit/klines.ts               دریافت کندل‌ها
+    toobit/stream.ts               WebSocket عمومی (مرورگر): ping/pong، اتصال مجدد، اشتراک دسته‌ای
+    analysis/swings.ts             Swing High/Low (فرکتال) و ZigZag ساختار
+    analysis/trend.ts              HH/HL/LH/LL، تشخیص روند، خط روند
+    analysis/levels.ts             نواحی حمایت و مقاومت
+  components/chart/                Lightweight Charts + Primitive رسم مستطیل نواحی
+  components/dashboard, coin/      رابط کاربری
+  hooks/                           useMarkets, useLiveTickers, useScan, useCandles
+tests/analysis.test.ts             تست الگوریتم‌ها
+```
 
-## Learn More
+## Endpointهای Toobit استفاده‌شده (همه عمومی)
 
-To learn more about Next.js, take a look at the following resources:
+| کاربرد | Endpoint |
+|---|---|
+| فهرست نمادها (اسپات `symbols` و فیوچرز `contracts`) | `GET /api/v1/exchangeInfo` |
+| تیکر ۲۴ ساعته اسپات | `GET /quote/v1/ticker/24hr` |
+| تیکر ۲۴ ساعته فیوچرز | `GET /quote/v1/contract/ticker/24hr` |
+| کندل‌ها (اسپات `BTCUSDT`، فیوچرز `BTC-SWAP-USDT`) | `GET /quote/v1/klines` |
+| کندل زنده | WS `wss://stream.toobit.com/quote/ws/v1` topic `kline_{interval}` |
+| قیمت زنده | WS topic `realtimes` |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## الگوریتم‌ها
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**روند (فقط ساختار قیمت):**
+1. نقاط چرخش با ZigZag تأیید می‌شوند: یک سقف/کف فقط وقتی معتبر است که قیمت حداقل ۲.۵ برابر میانگین دامنه کندل‌ها از آن برگشته باشد؛ پس یک یا دو کندل نمی‌توانند روند را عوض کنند.
+2. هر سقف با سقف قبلی (HH/LH) و هر کف با کف قبلی (HL/LL) مقایسه می‌شود.
+3. صعودی = آخرین سقف HH و آخرین کف HL؛ نزولی = LH و LL؛ در غیر این صورت خنثی. بسته‌شدن زیر آخرین کف (یا بالای آخرین سقف) = شکست ساختار → خنثی.
+4. خط روند از بین جفت کف‌های صعودی (یا سقف‌های نزولی) اخیر انتخاب می‌شود؛ خطی معتبر است که هیچ کندلی از آن عبور نکرده باشد. بیشترین برخورد و جدیدترین لنگر برنده است.
 
-## Deploy on Vercel
+**حمایت/مقاومت:**
+1. Swing Highها و Swing Lowهای فرکتالی (۳ کندل در هر طرف).
+2. ادغام قیمت‌های نزدیک (۰.۶ برابر میانگین دامنه کندل) در یک ناحیه و ادغام نواحی هم‌پوشان.
+3. امتیاز = تعداد سوئینگ‌ها + تعداد برخوردهای مجدد قیمت + تازگی. ناحیه با یک سوئینگ و بدون برخورد مجدد حذف می‌شود.
+4. بالای قیمت = مقاومت (قرمز)، پایین = حمایت (سبز). نزدیک‌ترین ۴ ناحیه هر سمت به‌صورت مستطیل از محل تشکیل تا لبه راست نمودار رسم می‌شود.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+تحلیل فقط روی **کندل‌های بسته‌شده** اجرا می‌شود و با بسته‌شدن هر کندل دوباره اجرا می‌شود. کندل در حال تشکیل کم‌رنگ و جدا نمایش داده می‌شود.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## محدودیت درخواست‌ها
+
+- همه درخواست‌های سرور از یک Token bucket مشترک (۸ درخواست در ثانیه، ۴ هم‌زمان) عبور می‌کنند.
+- exchangeInfo هر ۱۰ دقیقه، تیکرها هر ۱۵ ثانیه، کندل‌ها تا بسته‌شدن کندل بعدی کش می‌شوند و درخواست‌های هم‌زمان یکی می‌شوند.
+- قیمت‌ها و کندل زنده از WebSocket می‌آیند، نه polling.
+
+## PostgreSQL
+
+در این نسخه نیازی به پایگاه داده نیست: همه داده‌ها زنده از Toobit گرفته می‌شوند و کش در حافظه کافی است.
