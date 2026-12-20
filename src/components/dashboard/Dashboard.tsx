@@ -9,10 +9,13 @@ import type { TrendDirection } from "@/lib/analysis/types";
 import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
+import { useFavoriteKeys, favoriteKey } from "@/lib/favorites";
 import { CoinTable, type CoinRow } from "./CoinTable";
 import { StatCard } from "./StatCard";
 
-type Filter = "all" | TrendDirection;
+type Filter = "all" | "favorites" | TrendDirection;
+
+const NO_SYMBOLS: string[] = [];
 
 const MARKET_TITLE: Record<MarketType, string> = {
   spot: "بازار اسپات",
@@ -29,7 +32,13 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
   const { data, error, loading } = useMarkets(market);
   const symbols = useMemo(() => data?.items.map((m) => m.symbol) ?? [], [data]);
   const live = useLiveTickers(symbols);
-  const scan = useScan(market, timeframe, symbols);
+  // Fixed trend columns (15m / 1h / 4h) plus the selected timeframe for filters and stats.
+  const scan15m = useScan(market, "15m", symbols);
+  const scan1h = useScan(market, "1h", symbols);
+  const scan4h = useScan(market, "4h", symbols);
+  const scan1d = useScan(market, "1d", timeframe === "1d" ? symbols : NO_SYMBOLS);
+  const scan = { "15m": scan15m, "1h": scan1h, "4h": scan4h, "1d": scan1d }[timeframe];
+  const favKeys = useFavoriteKeys();
 
   const changeTf = (tf: Timeframe) => {
     setTimeframe(tf);
@@ -47,9 +56,14 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           liveQuoteVolume: t && Number.isFinite(t.quoteVolume) ? t.quoteVolume : m.quoteVolume24h,
           isLive: !!t,
           scan: scan.results[m.symbol],
+          trends: {
+            "15m": scan15m.results[m.symbol],
+            "1h": scan1h.results[m.symbol],
+            "4h": scan4h.results[m.symbol],
+          },
         };
       }),
-    [data, live, scan.results],
+    [data, live, scan.results, scan15m.results, scan1h.results, scan4h.results],
   );
 
   const stats = useMemo(() => {
@@ -70,10 +84,11 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
       if (q && !r.symbol.toUpperCase().includes(q) && !r.base.toUpperCase().includes(q) && !r.name.toUpperCase().includes(q)) {
         return false;
       }
+      if (filter === "favorites") return favKeys.has(favoriteKey(market, r.symbol));
       if (filter !== "all") return r.scan?.ok && r.scan.direction === filter;
       return true;
     });
-  }, [rows, query, filter]);
+  }, [rows, query, filter, favKeys, market]);
 
   const scanning = scan.progress.total > 0 && scan.progress.done < scan.progress.total;
 
@@ -128,6 +143,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
             {(
               [
                 ["all", "همه"],
+                ["favorites", "★ علاقه‌مندی"],
                 ["up", "صعودی"],
                 ["down", "نزولی"],
                 ["neutral", "خنثی"],

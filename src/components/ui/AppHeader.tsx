@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { AlertsMenu, FavoritesMenu } from "./HeaderMenus";
 import { StreamBadge } from "./StreamBadge";
 
 const TABS = [
@@ -46,7 +47,9 @@ export function AppHeader() {
           })}
         </nav>
 
-        <div className="mr-auto">
+        <div className="mr-auto flex items-center gap-2">
+          <FavoritesMenu />
+          <AlertsMenu />
           <StreamBadge />
         </div>
       </div>

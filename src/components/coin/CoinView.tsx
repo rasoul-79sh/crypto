@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CandleChart } from "@/components/chart/CandleChart";
-import { CoinAvatar } from "@/components/dashboard/CoinTable";
+import { AlertButton } from "@/components/alerts/AlertButton";
+import { CoinAvatar } from "@/components/ui/CoinLogo";
+import { StarIcon } from "@/components/ui/HeaderMenus";
+import { favoriteKey, toggleFavorite, useFavoriteKeys } from "@/lib/favorites";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
 import { TrendBadge } from "@/components/ui/TrendBadge";
@@ -90,6 +93,7 @@ export function CoinView({
                 {market === "spot" ? "SPOT" : "FUTURES · USDT-M"}
               </span>
               {info && <span className="num text-xs text-slate-500">#{info.rank}</span>}
+              {info && <CoinActions market={market} symbol={symbol} base={info.base} name={info.name} price={price} tick={tick} />}
             </div>
             <p className="mt-0.5 text-sm text-slate-400" dir="ltr">
               {symbol}
@@ -183,6 +187,38 @@ function Legend({ color, text, box }: { color: string; text: string; box?: boole
     <span className="flex items-center gap-1.5">
       <span className={`${color} ${box ? "h-2.5 w-3.5 rounded-sm opacity-60" : "h-0.5 w-4"}`} />
       {text}
+    </span>
+  );
+}
+
+function CoinActions({
+  market,
+  symbol,
+  base,
+  name,
+  price,
+  tick,
+}: {
+  market: MarketType;
+  symbol: string;
+  base: string;
+  name: string;
+  price: number;
+  tick: number | undefined;
+}) {
+  const isFav = useFavoriteKeys().has(favoriteKey(market, symbol));
+  return (
+    <span className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => toggleFavorite({ market, symbol, base, name })}
+        title={isFav ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"}
+        aria-pressed={isFav}
+        className={`grid h-8 w-8 place-items-center rounded-lg transition hover:bg-white/5 ${isFav ? "text-amber-300" : "text-slate-500 hover:text-amber-200"}`}
+      >
+        <StarIcon className="h-5 w-5" filled={isFav} />
+      </button>
+      <AlertButton coin={{ market, symbol, base, price, tickSize: tick }} />
     </span>
   );
 }

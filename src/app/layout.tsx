@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Vazirmatn } from "next/font/google";
+import { AlertWatcher } from "@/components/alerts/AlertWatcher";
 import { AppHeader } from "@/components/ui/AppHeader";
 import "./globals.css";
 
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="bg-grid min-h-screen antialiased">
         <AppHeader />
         <main className="mx-auto w-full max-w-[1600px] px-4 pb-16 pt-6 sm:px-6">{children}</main>
+        <AlertWatcher />
       </body>
     </html>
   );
