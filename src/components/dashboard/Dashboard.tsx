@@ -16,8 +16,6 @@ import { StatCard } from "./StatCard";
 type Filter = "all" | "favorites" | TrendDirection;
 
 const NO_SYMBOLS: string[] = [];
-/** Rows rendered per page: 500 live rows at once would make the table sluggish. */
-const PAGE_SIZE = 100;
 
 const MARKET_TITLE: Record<MarketType, string> = {
   spot: "بازار اسپات",
@@ -30,15 +28,16 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [page, setPage] = useState(0);
+  const [visibleSymbols, setVisibleSymbols] = useState<string[]>(NO_SYMBOLS);
 
   const { data, error, loading } = useMarkets(market);
   const symbols = useMemo(() => data?.items.map((m) => m.symbol) ?? [], [data]);
-  // Fixed trend columns (15m / 1h / 4h) plus the selected timeframe for filters and stats.
-  const scan15m = useScan(market, "15m", symbols);
+  // Fixed trend columns (1h / 4h / daily). The selected timeframe drives filters and stats;
+  // 15m has no column, so it is only scanned while it is the selected one.
   const scan1h = useScan(market, "1h", symbols);
   const scan4h = useScan(market, "4h", symbols);
-  const scan1d = useScan(market, "1d", timeframe === "1d" ? symbols : NO_SYMBOLS);
+  const scan1d = useScan(market, "1d", symbols);
+  const scan15m = useScan(market, "15m", timeframe === "15m" ? symbols : NO_SYMBOLS);
   const scan = { "15m": scan15m, "1h": scan1h, "4h": scan4h, "1d": scan1d }[timeframe];
   const favKeys = useFavoriteKeys();
 
@@ -47,7 +46,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
     router.replace(`${pathname}?tf=${tf}`, { scroll: false });
   };
 
-  // Live prices only drive what is on screen, so they are merged per page (see below).
+  // Live prices are merged only into the rows on screen (see below).
   const rows: CoinRow[] = useMemo(
     () =>
       (data?.items ?? []).map((m) => ({
@@ -58,12 +57,12 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
         isLive: false,
         scan: scan.results[m.symbol],
         trends: {
-          "15m": scan15m.results[m.symbol],
           "1h": scan1h.results[m.symbol],
           "4h": scan4h.results[m.symbol],
+          "1d": scan1d.results[m.symbol],
         },
       })),
-    [data, scan.results, scan15m.results, scan1h.results, scan4h.results],
+    [data, scan.results, scan1h.results, scan4h.results, scan1d.results],
   );
 
   const stats = useMemo(() => {
@@ -90,15 +89,12 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
     });
   }, [rows, query, filter, favKeys, market]);
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount - 1);
-  const pageBase = useMemo(() => filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE), [filtered, safePage]);
-  // Subscribe to live prices only for the rows on the current page (max 100 streams instead of 500).
-  const pageSymbols = useMemo(() => pageBase.map((r) => r.symbol), [pageBase]);
-  const live = useLiveTickers(pageSymbols);
-  const pageRows: CoinRow[] = useMemo(
+  // All coins are on one page. Live prices are streamed only for the rows on screen
+  // (plus a margin), so scrolling through 500 coins stays smooth.
+  const live = useLiveTickers(visibleSymbols);
+  const tableRows: CoinRow[] = useMemo(
     () =>
-      pageBase.map((r) => {
+      filtered.map((r) => {
         const t = live[r.symbol];
         if (!t) return r;
         return {
@@ -109,7 +105,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           isLive: true,
         };
       }),
-    [pageBase, live],
+    [filtered, live],
   );
 
   const scanning = scan.progress.total > 0 && scan.progress.done < scan.progress.total;
@@ -156,10 +152,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
             </svg>
             <input
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-              }}
+              onChange={(e) => setQuery(e.target.value)}
               placeholder="جست‌وجوی ارز… (BTC، ETH، …)"
               className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-3 pr-9 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-500/50"
             />
@@ -176,10 +169,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
             ).map(([k, label]) => (
               <button
                 key={k}
-                onClick={() => {
-                  setFilter(k);
-                  setPage(0);
-                }}
+                onClick={() => setFilter(k)}
                 className={`rounded-lg px-3 py-1.5 font-semibold transition ${
                   filter === k ? "bg-white/15 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                 }`}
@@ -198,9 +188,11 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           <TableSkeleton />
         ) : (
           <>
-            <CoinTable rows={pageRows} market={market} timeframe={timeframe} />
-            {pageCount > 1 && (
-              <Pagination page={safePage} pageCount={pageCount} total={filtered.length} onChange={setPage} />
+            <CoinTable rows={tableRows} market={market} timeframe={timeframe} onVisibleSymbolsChange={setVisibleSymbols} />
+            {tableRows.length > 0 && (
+              <p className="border-t border-white/5 p-4 text-center text-xs text-slate-500">
+                نمایش همه <span className="num text-slate-300">{tableRows.length}</span> ارز
+              </p>
             )}
           </>
         )}
@@ -211,59 +203,6 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           {data.totalTradable} بازار فعال USDT در Toobit یافت شد · نمایش {data.items.length} مورد برتر · بدون ثبت هیچ سفارشی
         </p>
       )}
-    </div>
-  );
-}
-
-function Pagination({
-  page,
-  pageCount,
-  total,
-  onChange,
-}: {
-  page: number;
-  pageCount: number;
-  total: number;
-  onChange: (p: number) => void;
-}) {
-  const go = (p: number) => {
-    onChange(p);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-  const from = page * PAGE_SIZE + 1;
-  const to = Math.min(total, (page + 1) * PAGE_SIZE);
-  return (
-    <div className="flex flex-col items-center justify-between gap-3 border-t border-white/5 p-4 text-xs sm:flex-row">
-      <span className="text-slate-500">
-        نمایش <span className="num text-slate-300">{from}–{to}</span> از <span className="num text-slate-300">{total}</span> ارز
-      </span>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => go(page - 1)}
-          disabled={page === 0}
-          className="rounded-lg px-3 py-1.5 font-semibold text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30"
-        >
-          → قبلی
-        </button>
-        {Array.from({ length: pageCount }, (_, i) => (
-          <button
-            key={i}
-            onClick={() => go(i)}
-            className={`num h-8 min-w-8 rounded-lg px-2 font-semibold transition ${
-              i === page ? "bg-white/15 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
-            }`}
-          >
-            {i + 1}
-          </button>
-        ))}
-        <button
-          onClick={() => go(page + 1)}
-          disabled={page >= pageCount - 1}
-          className="rounded-lg px-3 py-1.5 font-semibold text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30"
-        >
-          بعدی ←
-        </button>
-      </div>
     </div>
   );
 }

@@ -37,10 +37,30 @@ export interface TrendLine {
   validated: boolean;
 }
 
+/** One of the independent checks that vote on the trend. */
+export interface TrendSignal {
+  id: "structure" | "ema" | "adx" | "regression";
+  /** Persian name shown to the user. */
+  name: string;
+  /** +1 bullish, -1 bearish, 0 no opinion. */
+  vote: -1 | 0 | 1;
+  /** How much this check counts in the final score. */
+  weight: number;
+  /** Persian one-line explanation with the numbers behind the vote. */
+  detail: string;
+}
+
 export interface TrendResult {
   direction: TrendDirection;
-  /** 0..1 — share of recent swing comparisons that agree with the direction. */
+  /** 0..1 — how much of the total vote agrees with the direction (0 when neutral). */
   strength: number;
+  /** Weighted sum of the votes (−maxScore … +maxScore). */
+  score: number;
+  maxScore: number;
+  /** The individual checks behind the decision. */
+  signals: TrendSignal[];
+  /** How many closed candles the decision looked at. */
+  windowCandles: number;
   /** Persian explanation of why this direction was chosen. */
   reason: string;
   swings: LabeledSwing[];
@@ -94,6 +114,8 @@ export interface AnalysisOptions {
   maxZonesPerSide: number;
   /** Minimum closed candles needed before any conclusion is drawn. */
   minCandles: number;
+  /** How many of the latest closed candles the trend decision looks at. */
+  trendWindow: number;
 }
 
 export const DEFAULT_ANALYSIS_OPTIONS: AnalysisOptions = {
@@ -102,6 +124,7 @@ export const DEFAULT_ANALYSIS_OPTIONS: AnalysisOptions = {
   levelMergeRangeMultiple: 0.6,
   maxZonesPerSide: 4,
   minCandles: 60,
+  trendWindow: 100,
 };
 
 export type { Candle };

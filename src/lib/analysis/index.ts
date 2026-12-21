@@ -29,11 +29,11 @@ export function analyzeCandles(
   const o = { ...DEFAULT_ANALYSIS_OPTIONS, ...opts };
   if (closed.length < o.minCandles) throw new InsufficientDataError(closed.length, o.minCandles);
 
-  const avgRange = averageRange(closed, 100);
+  const avgRange = averageRange(closed, o.trendWindow);
   const stepMs = TIMEFRAME_MS[timeframe];
 
   const pivots = zigzagPivots(closed, avgRange * o.zigzagRangeMultiple);
-  const trend = detectTrend(closed, pivots, avgRange * 0.25, stepMs);
+  const trend = detectTrend(closed, pivots, avgRange * 0.25, stepMs, o.trendWindow);
 
   const fractals = findFractalSwings(closed, o.fractalDepth);
   const levels = detectLevels(

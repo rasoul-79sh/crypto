@@ -27,7 +27,7 @@ export function FavoritesView() {
           <StarIcon className="h-7 w-7 text-amber-300" filled />
           علاقه‌مندی‌ها
         </h1>
-        <p className="mt-1 text-sm text-slate-400">ارزهایی که ستاره زده‌اید، با قیمت زنده و روند ۱۵ دقیقه، ۱ ساعته و ۴ ساعته. این لیست روی همین مرورگر ذخیره است.</p>
+        <p className="mt-1 text-sm text-slate-400">ارزهایی که ستاره زده‌اید، با قیمت زنده و روند ۱ ساعته، ۴ ساعته و روزانه. این لیست روی همین مرورگر ذخیره است.</p>
       </section>
 
       {favorites.length === 0 ? (
@@ -62,9 +62,9 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
   const symbols = useMemo(() => listed.map((m) => m.symbol), [listed]);
 
   const live = useLiveTickers(symbols);
-  const s15 = useScan(market, "15m", symbols);
   const s1h = useScan(market, "1h", symbols);
   const s4h = useScan(market, "4h", symbols);
+  const s1d = useScan(market, "1d", symbols);
 
   const rows: CoinRow[] = useMemo(
     () =>
@@ -77,10 +77,10 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
           liveQuoteVolume: t && Number.isFinite(t.quoteVolume) ? t.quoteVolume : m.quoteVolume24h,
           isLive: !!t,
           scan: s4h.results[m.symbol],
-          trends: { "15m": s15.results[m.symbol], "1h": s1h.results[m.symbol], "4h": s4h.results[m.symbol] },
+          trends: { "1h": s1h.results[m.symbol], "4h": s4h.results[m.symbol], "1d": s1d.results[m.symbol] },
         };
       }),
-    [listed, live, s15.results, s1h.results, s4h.results],
+    [listed, live, s1h.results, s4h.results, s1d.results],
   );
 
   return (

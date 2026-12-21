@@ -14,9 +14,9 @@ import { toggleFavorite, useFavoriteKeys, favoriteKey } from "@/lib/favorites";
 export { CoinAvatar };
 
 /** Timeframes shown as their own trend column. */
-export const TREND_COLUMNS = ["15m", "1h", "4h"] as const satisfies readonly Timeframe[];
+export const TREND_COLUMNS = ["1h", "4h", "1d"] as const satisfies readonly Timeframe[];
 export type TrendColumnTf = (typeof TREND_COLUMNS)[number];
-const TREND_COLUMN_LABEL: Record<TrendColumnTf, string> = { "15m": "روند ۱۵ دقیقه", "1h": "روند ۱ ساعته", "4h": "روند ۴ ساعته" };
+const TREND_COLUMN_LABEL: Record<TrendColumnTf, string> = { "1h": "روند ۱ ساعته", "4h": "روند ۴ ساعته", "1d": "روند روزانه" };
 
 export interface CoinRow extends MarketSummary {
   livePrice: number;
@@ -29,8 +29,20 @@ export interface CoinRow extends MarketSummary {
   trends: Record<TrendColumnTf, ScanItem | undefined>;
 }
 
-export function CoinTable({ rows, market, timeframe }: { rows: CoinRow[]; market: MarketType; timeframe: Timeframe }) {
+export function CoinTable({
+  rows,
+  market,
+  timeframe,
+  onVisibleSymbolsChange,
+}: {
+  rows: CoinRow[];
+  market: MarketType;
+  timeframe: Timeframe;
+  /** Called with the symbols of the rows currently on screen (used to stream live prices only for those). */
+  onVisibleSymbolsChange?: (symbols: string[]) => void;
+}) {
   const favKeys = useFavoriteKeys();
+  const tbodyRef = useVisibleRows(rows, onVisibleSymbolsChange);
   if (rows.length === 0) {
     return <p className="p-10 text-center text-sm text-slate-500">ارزی با این مشخصات پیدا نشد.</p>;
   }
@@ -52,7 +64,7 @@ export function CoinTable({ rows, market, timeframe }: { rows: CoinRow[]; market
             <th className="px-4 py-3" />
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={tbodyRef}>
           {rows.map((r) => (
             <Row key={r.symbol} row={r} market={market} timeframe={timeframe} isFavorite={favKeys.has(favoriteKey(market, r.symbol))} />
           ))}
@@ -76,7 +88,7 @@ const Row = memo(function Row({
   const href = `/${market}/${encodeURIComponent(row.symbol)}?tf=${timeframe}`;
   const flash = usePriceFlash(row.livePrice);
   return (
-    <tr className="group border-t border-white/[0.04] transition hover:bg-white/[0.03]">
+    <tr data-symbol={row.symbol} className="group border-t border-white/[0.04] transition hover:bg-white/[0.03]">
       <td className="px-2 py-3 pr-3">
         <span className="flex items-center gap-1.5">
           <button
@@ -134,6 +146,54 @@ const Row = memo(function Row({
     </tr>
   );
 });
+
+/**
+ * Watches which rows are on screen (plus a margin above and below) and reports
+ * their symbols, at most a few times a second while scrolling.
+ */
+function useVisibleRows(rows: CoinRow[], onChange?: (symbols: string[]) => void) {
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
+  const callback = useRef(onChange);
+  useEffect(() => {
+    callback.current = onChange;
+  });
+  const key = rows.map((r) => r.symbol).join(",");
+
+  useEffect(() => {
+    const body = tbodyRef.current;
+    if (!body || !callback.current) return;
+    const visible = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const report = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        // Keep table order so the list is stable between reports.
+        const ordered = key.split(",").filter((s) => visible.has(s));
+        callback.current?.(ordered);
+      }, 250);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const symbol = (e.target as HTMLElement).dataset.symbol;
+          if (!symbol) continue;
+          if (e.isIntersecting) visible.add(symbol);
+          else visible.delete(symbol);
+        }
+        report();
+      },
+      { rootMargin: "600px 0px" },
+    );
+    body.querySelectorAll<HTMLElement>("tr[data-symbol]").forEach((tr) => observer.observe(tr));
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [key]);
+
+  return tbodyRef;
+}
 
 function usePriceFlash(price: number) {
   const prev = useRef(price);
