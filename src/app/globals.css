@@ -51,5 +51,17 @@ body {
 .flash-up { animation: flash-up 0.9s ease-out; }
 .flash-down { animation: flash-down 0.9s ease-out; }
 
+/* Red "very near" light for price alerts (stage 5 of 5). */
+@keyframes light-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.9); opacity: 1; }
+  50% { box-shadow: 0 0 10px 4px rgba(239, 68, 68, 0.55); opacity: 0.75; }
+}
+.light-pulse { animation: light-pulse 1.1s ease-in-out infinite; }
+@keyframes card-alarm {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.55), 0 0 18px -6px rgba(239, 68, 68, 0.6); }
+  50% { box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.9), 0 0 28px -4px rgba(239, 68, 68, 0.85); }
+}
+.card-alarm { animation: card-alarm 1.6s ease-in-out infinite; }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.2); border-radius: 8px; }

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   try {
     // The symbol must belong to THIS market's list — prevents spot/futures mix-ups.
     const info = await findMarket(market, symbol);
-    if (!info) return jsonError(`نماد ${symbol} در فهرست ۱۰۰ ارز برتر بازار ${market} نیست.`, 404, "NOT_LISTED");
+    if (!info) return jsonError(`نماد ${symbol} در فهرست ۵۰۰ ارز برتر بازار ${market} نیست.`, 404, "NOT_LISTED");
     const data = await getKlines(market, symbol, tf, { multiplier: info.contractMultiplier });
     if (data.closed.length === 0) return jsonError("Toobit هیچ کندلی برای این نماد برنگرداند.", 404, "NO_DATA");
     return Response.json(data, { headers: { "Cache-Control": "no-store" } });

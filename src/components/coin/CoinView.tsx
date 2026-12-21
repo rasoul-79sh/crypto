@@ -71,7 +71,7 @@ export function CoinView({
     return (
       <ErrorState
         title="این نماد در فهرست نیست"
-        message={`${symbol} جزو ۱۰۰ ارز برتر قابل معامله بازار ${market === "spot" ? "اسپات" : "فیوچرز"} Toobit نیست یا در حال حاضر قابل معامله نیست.`}
+        message={`${symbol} جزو ۵۰۰ ارز برتر قابل معامله بازار ${market === "spot" ? "اسپات" : "فیوچرز"} Toobit نیست یا در حال حاضر قابل معامله نیست.`}
       />
     );
   }

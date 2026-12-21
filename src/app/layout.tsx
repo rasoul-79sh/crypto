@@ -9,7 +9,7 @@ const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono-num", d
 
 export const metadata: Metadata = {
   title: "Toobit TA — داشبورد تحلیل تکنیکال",
-  description: "تحلیل خودکار روند و حمایت/مقاومت ۱۰۰ ارز برتر اسپات و فیوچرز Toobit",
+  description: "تحلیل خودکار روند و حمایت/مقاومت ۵۰۰ ارز برتر اسپات و فیوچرز Toobit",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

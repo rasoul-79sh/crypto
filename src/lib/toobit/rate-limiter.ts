@@ -8,7 +8,9 @@ export class RateLimiter {
   private tokens: number;
   private lastRefill = Date.now();
   private running = 0;
+  /** High priority (market lists, a coin's chart, alerts) always runs before bulk scans. */
   private readonly queue: Array<() => void> = [];
+  private readonly lowQueue: Array<() => void> = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -18,9 +20,9 @@ export class RateLimiter {
     this.tokens = ratePerSecond;
   }
 
-  schedule<T>(task: () => Promise<T>): Promise<T> {
+  schedule<T>(task: () => Promise<T>, priority: "high" | "low" = "high"): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      this.queue.push(() => {
+      (priority === "low" ? this.lowQueue : this.queue).push(() => {
         this.running++;
         task()
           .then(resolve, reject)
@@ -42,11 +44,12 @@ export class RateLimiter {
 
   private drain() {
     this.refill();
-    while (this.queue.length > 0 && this.running < this.maxConcurrent && this.tokens >= 1) {
+    const pending = () => this.queue.length + this.lowQueue.length;
+    while (pending() > 0 && this.running < this.maxConcurrent && this.tokens >= 1) {
       this.tokens -= 1;
-      this.queue.shift()!();
+      (this.queue.length > 0 ? this.queue : this.lowQueue).shift()!();
     }
-    if (this.queue.length > 0 && this.running < this.maxConcurrent && !this.timer) {
+    if (pending() > 0 && this.running < this.maxConcurrent && !this.timer) {
       const waitMs = Math.ceil(((1 - this.tokens) / this.ratePerSecond) * 1000);
       this.timer = setTimeout(() => {
         this.timer = null;

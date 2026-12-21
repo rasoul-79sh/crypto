@@ -58,7 +58,7 @@ interface RawTicker {
 
 /* ---------- Selection rules ---------- */
 
-export const TOP_N = 100;
+export const TOP_N = 500;
 const QUOTE = "USDT";
 
 /** Stablecoins and fiat-pegged assets are not useful for trend analysis. */

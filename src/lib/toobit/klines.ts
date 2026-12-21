@@ -7,7 +7,7 @@ import { toobitPublicGet } from "./rest";
 /** Toobit kline row: [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, ...] */
 type RawKline = [number, string, string, string, string, string, ...unknown[]];
 
-const klineCache = new TtlCache<Candle[]>(1_500);
+const klineCache = new TtlCache<Candle[]>(6_000);
 
 export const DEFAULT_KLINE_LIMIT = 500;
 
@@ -39,7 +39,7 @@ export async function getKlines(
   market: MarketType,
   symbol: string,
   timeframe: Timeframe,
-  options: { limit?: number; multiplier?: number; maxAgeMs?: number } = {},
+  options: { limit?: number; multiplier?: number; maxAgeMs?: number; priority?: "high" | "low" } = {},
 ): Promise<KlinesResponse> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_KLINE_LIMIT, 50), 1000);
   const multiplier = options.multiplier ?? 1;
@@ -52,7 +52,7 @@ export async function getKlines(
       interval: timeframe,
       limit,
       endTime: now,
-    });
+    }, options.priority ?? "high");
     if (!Array.isArray(rows)) throw new Error("Unexpected kline payload");
     const parsed = rows
       .map((r) => parseKline(r, multiplier))

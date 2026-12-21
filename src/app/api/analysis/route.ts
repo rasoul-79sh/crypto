@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
         const info = bySymbol.get(symbol);
         if (!info) return { symbol, ok: false, error: "این نماد در فهرست این بازار نیست." };
         try {
-          const k = await getKlines(market, symbol, tf, { multiplier: info.contractMultiplier });
+          const k = await getKlines(market, symbol, tf, { multiplier: info.contractMultiplier, priority: "low" });
           const a = analyzeCandles(k.closed, tf);
           return {
             symbol,
