@@ -72,29 +72,75 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-export function refreshAlerts(): Promise<void> {
-  inflight ??= (async () => {
-    try {
-      const r = await request<AlertsResponse>("/api/alerts", { headers: headers() });
-      const same = r.version === state.version && state.loaded;
-      const movesChanged = JSON.stringify(r.hourlyMoves) !== JSON.stringify(state.hourlyMoves);
-      if (!same || movesChanged || state.error) {
-        setState({
-          loaded: true,
-          error: null,
-          version: r.version,
-          categories: r.categories,
-          alerts: r.alerts,
-          hourlyMoves: r.hourlyMoves,
-        });
-      }
-    } catch (err) {
-      setState({ loaded: true, error: (err as Error).message });
-    } finally {
-      inflight = null;
+/** Bumped whenever this tab changes something; answers to requests sent before that are dropped. */
+let changeSeq = 0;
+
+async function fetchAlerts(): Promise<void> {
+  const seq = changeSeq;
+  try {
+    const r = await request<AlertsResponse>("/api/alerts", { headers: headers() });
+    // An answer that left the server before our own change, or an older one than we already show,
+    // must never replace newer data (that made fresh alerts vanish or deleted ones come back).
+    if (seq !== changeSeq && r.version <= state.version) return;
+    const same = r.version === state.version && state.loaded;
+    const movesChanged = JSON.stringify(r.hourlyMoves) !== JSON.stringify(state.hourlyMoves);
+    if (!same || state.error) {
+      setState({
+        loaded: true,
+        error: null,
+        version: r.version,
+        categories: r.categories,
+        alerts: r.alerts,
+        hourlyMoves: r.hourlyMoves,
+      });
+    } else if (movesChanged) {
+      setState({ hourlyMoves: r.hourlyMoves });
     }
-  })();
+  } catch (err) {
+    setState({ loaded: true, error: (err as Error).message });
+  }
+}
+
+/**
+ * Background refresh (polling, focus). Several callers share one request.
+ * Pass `fresh` after a change so the request is sent after the change, not reused from before it.
+ */
+export function refreshAlerts(fresh = false): Promise<void> {
+  if (fresh) {
+    const p = fetchAlerts();
+    inflight = p.finally(() => {
+      if (inflight === p) inflight = null;
+    });
+    return p;
+  }
+  inflight ??= fetchAlerts().finally(() => {
+    inflight = null;
+  });
   return inflight;
+}
+
+/* ---------- other tabs of this browser hear about changes at once ---------- */
+
+let channel: BroadcastChannel | null = null;
+
+function getChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return null;
+  if (!channel) {
+    channel = new BroadcastChannel("toobit-ta:shared-alerts");
+    channel.onmessage = () => void refreshAlerts(true);
+  }
+  return channel;
+}
+
+/** After this tab changed something: reload the list here and tell the other tabs to reload too. */
+async function afterChange() {
+  changeSeq++;
+  await refreshAlerts(true);
+  try {
+    getChannel()?.postMessage("changed");
+  } catch {
+    // Channel closed: the other tabs still catch up on their next poll.
+  }
 }
 
 const onFocus = () => void refreshAlerts();
@@ -102,6 +148,7 @@ const onFocus = () => void refreshAlerts();
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (listeners.size === 1 && typeof window !== "undefined") {
+    getChannel();
     void refreshAlerts();
     pollTimer = setInterval(() => {
       if (document.visibilityState === "visible") void refreshAlerts();
@@ -142,32 +189,37 @@ export async function createAlert(input: {
   currentPrice: number;
 }) {
   const alert = await request<PriceAlert>("/api/alerts", { method: "POST", headers: headers(true), body: JSON.stringify(input) });
-  await refreshAlerts();
+  // Show it right away, even before the list is reloaded.
+  if (!state.alerts.some((a) => a.id === alert.id)) setState({ alerts: [...state.alerts, alert] });
+  await afterChange();
   return alert;
 }
 
 export async function deleteAlert(id: string) {
+  changeSeq++;
   setState({ alerts: state.alerts.filter((a) => a.id !== id) }); // optimistic
   try {
     await request(`/api/alerts/${encodeURIComponent(id)}`, { method: "DELETE", headers: headers() });
+  } catch {
+    // Already deleted by someone else, or the server was unreachable: the reload below shows the truth.
   } finally {
-    await refreshAlerts();
+    await afterChange();
   }
 }
 
 export async function updateAlert(id: string, patch: { category?: AlertCategoryId; note?: string }) {
   await request(`/api/alerts/${encodeURIComponent(id)}`, { method: "PATCH", headers: headers(true), body: JSON.stringify(patch) });
-  await refreshAlerts();
+  await afterChange();
 }
 
 export async function clearTriggered() {
   await request("/api/alerts?scope=triggered", { method: "DELETE", headers: headers() });
-  await refreshAlerts();
+  await afterChange();
 }
 
 export async function renameCategory(id: AlertCategoryId, name: string) {
   await request("/api/alerts/categories", { method: "PUT", headers: headers(true), body: JSON.stringify({ id, name }) });
-  await refreshAlerts();
+  await afterChange();
 }
 
 /** Reported by any open browser when it sees the live price cross the target. */
@@ -184,7 +236,7 @@ export async function reportTriggered(id: string, price: number) {
   } catch {
     // Another browser may have reported it first, or the server disagreed; the next poll settles it.
   }
-  void refreshAlerts();
+  void afterChange();
 }
 
 /* ---------- which categories this viewer follows (sound + notification) ---------- */
