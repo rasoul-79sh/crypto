@@ -1,6 +1,6 @@
 import "server-only";
 import { serverConfig } from "@/lib/config";
-import { RateLimiter } from "./rate-limiter";
+import { RateLimiter, type Priority } from "./rate-limiter";
 
 /** Error raised for any failed call to Toobit. Never swallowed into fake data. */
 export class ToobitError extends Error {
@@ -30,7 +30,11 @@ type Query = Record<string, string | number | undefined>;
  * key, so no credentials are attached here; they stay unused on the server.
  * Order placement endpoints are intentionally not implemented anywhere.
  */
-export async function toobitPublicGet<T>(path: string, query: Query = {}): Promise<T> {
+export async function toobitPublicGet<T>(
+  path: string,
+  query: Query = {},
+  priority: Priority = "high",
+): Promise<T> {
   const url = new URL(path, serverConfig.restBase);
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) url.searchParams.set(key, String(value));
@@ -75,5 +79,5 @@ export async function toobitPublicGet<T>(path: string, query: Query = {}): Promi
       throw new ToobitError(`Toobit HTTP ${res.status}`, res.status);
     }
     return body as T;
-  });
+  }, priority);
 }

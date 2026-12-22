@@ -4,7 +4,8 @@ import Link from "next/link";
 import { memo, useEffect, useRef, useState } from "react";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import type { ScanItem } from "@/lib/scan-types";
-import type { MarketSummary, MarketType, Timeframe } from "@/lib/types";
+import { nextRsiSort, TABLE_RSI_PERIOD, type RsiReading, type RsiSort } from "@/lib/rsi";
+import { TIMEFRAME_LABEL, type MarketSummary, type MarketType, type Timeframe } from "@/lib/types";
 import { AlertButton } from "@/components/alerts/AlertButton";
 import { CoinAvatar } from "@/components/ui/CoinLogo";
 import { StarIcon } from "@/components/ui/HeaderMenus";
@@ -14,9 +15,9 @@ import { toggleFavorite, useFavoriteKeys, favoriteKey } from "@/lib/favorites";
 export { CoinAvatar };
 
 /** Timeframes shown as their own trend column. */
-export const TREND_COLUMNS = ["15m", "1h", "4h"] as const satisfies readonly Timeframe[];
+export const TREND_COLUMNS = ["1h", "4h", "1d"] as const satisfies readonly Timeframe[];
 export type TrendColumnTf = (typeof TREND_COLUMNS)[number];
-const TREND_COLUMN_LABEL: Record<TrendColumnTf, string> = { "15m": "روند ۱۵ دقیقه", "1h": "روند ۱ ساعته", "4h": "روند ۴ ساعته" };
+const TREND_COLUMN_LABEL: Record<TrendColumnTf, string> = { "1h": "روند ۱ ساعته", "4h": "روند ۴ ساعته", "1d": "روند روزانه" };
 
 export interface CoinRow extends MarketSummary {
   livePrice: number;
@@ -29,14 +30,34 @@ export interface CoinRow extends MarketSummary {
   trends: Record<TrendColumnTf, ScanItem | undefined>;
 }
 
-export function CoinTable({ rows, market, timeframe }: { rows: CoinRow[]; market: MarketType; timeframe: Timeframe }) {
+export function CoinTable({
+  rows,
+  market,
+  timeframe,
+  rsi,
+  rsiSort = null,
+  onRsiSort,
+  onVisibleSymbolsChange,
+}: {
+  rows: CoinRow[];
+  market: MarketType;
+  timeframe: Timeframe;
+  /** RSI per symbol on `timeframe`; missing = still being computed. */
+  rsi: Record<string, RsiReading | undefined>;
+  rsiSort?: RsiSort;
+  /** Makes the RSI header clickable. */
+  onRsiSort?: (next: RsiSort) => void;
+  /** Called with the symbols of the rows currently on screen (used to stream live prices only for those). */
+  onVisibleSymbolsChange?: (symbols: string[]) => void;
+}) {
   const favKeys = useFavoriteKeys();
+  const tbodyRef = useVisibleRows(rows, onVisibleSymbolsChange);
   if (rows.length === 0) {
     return <p className="p-10 text-center text-sm text-slate-500">ارزی با این مشخصات پیدا نشد.</p>;
   }
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[980px] text-sm">
+      <table className="w-full min-w-[1080px] text-sm">
         <thead>
           <tr className="text-right text-xs text-slate-500">
             <th className="px-4 py-3 font-medium">#</th>
@@ -44,6 +65,15 @@ export function CoinTable({ rows, market, timeframe }: { rows: CoinRow[]; market
             <th className="px-4 py-3 font-medium">قیمت لحظه‌ای</th>
             <th className="px-4 py-3 font-medium">تغییر ۲۴h</th>
             <th className="px-4 py-3 font-medium">حجم ۲۴h (USDT)</th>
+            <th className="px-4 py-3 font-medium" aria-sort={rsiSort === "asc" ? "ascending" : rsiSort === "desc" ? "descending" : "none"}>
+              {onRsiSort ? (
+                <button type="button" onClick={() => onRsiSort(nextRsiSort(rsiSort))} className={`hover:text-white ${rsiSort ? "text-sky-300" : ""}`}>
+                  <RsiTitle timeframe={timeframe} /> {rsiSort === "asc" ? "▲" : rsiSort === "desc" ? "▼" : "↕"}
+                </button>
+              ) : (
+                <RsiTitle timeframe={timeframe} />
+              )}
+            </th>
             {TREND_COLUMNS.map((tf) => (
               <th key={tf} className="px-4 py-3 font-medium">
                 {TREND_COLUMN_LABEL[tf]}
@@ -52,9 +82,18 @@ export function CoinTable({ rows, market, timeframe }: { rows: CoinRow[]; market
             <th className="px-4 py-3" />
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={tbodyRef}>
           {rows.map((r) => (
-            <Row key={r.symbol} row={r} market={market} timeframe={timeframe} isFavorite={favKeys.has(favoriteKey(market, r.symbol))} />
+            <Row
+              key={r.symbol}
+              row={r}
+              market={market}
+              timeframe={timeframe}
+              rsiValue={rsi[r.symbol] ? (rsi[r.symbol]!.value?.toFixed(1) ?? null) : undefined}
+              rsiUpdating={rsi[r.symbol]?.updating ?? false}
+              rsiNote={rsi[r.symbol]?.note ?? null}
+              isFavorite={favKeys.has(favoriteKey(market, r.symbol))}
+            />
           ))}
         </tbody>
       </table>
@@ -66,17 +105,24 @@ const Row = memo(function Row({
   row,
   market,
   timeframe,
+  rsiValue,
+  rsiUpdating,
+  rsiNote,
   isFavorite,
 }: {
   row: CoinRow;
   market: MarketType;
   timeframe: Timeframe;
+  /** Formatted RSI; null = not available, undefined = loading. Plain values keep the row memoised. */
+  rsiValue: string | null | undefined;
+  rsiUpdating: boolean;
+  rsiNote: string | null;
   isFavorite: boolean;
 }) {
   const href = `/${market}/${encodeURIComponent(row.symbol)}?tf=${timeframe}`;
   const flash = usePriceFlash(row.livePrice);
   return (
-    <tr className="group border-t border-white/[0.04] transition hover:bg-white/[0.03]">
+    <tr data-symbol={row.symbol} className="group border-t border-white/[0.04] transition hover:bg-white/[0.03]">
       <td className="px-2 py-3 pr-3">
         <span className="flex items-center gap-1.5">
           <button
@@ -115,6 +161,9 @@ const Row = memo(function Row({
         {formatPercent(row.liveChange)}
       </td>
       <td className="num px-4 py-3 text-slate-300">{formatCompact(row.liveQuoteVolume)}</td>
+      <td className="px-4 py-3">
+        <RsiCell value={rsiValue} updating={rsiUpdating} note={rsiNote} />
+      </td>
       {TREND_COLUMNS.map((tf) => (
         <td key={tf} className="px-4 py-3">
           <TrendCell item={row.trends[tf]} />
@@ -135,6 +184,54 @@ const Row = memo(function Row({
   );
 });
 
+/**
+ * Watches which rows are on screen (plus a margin above and below) and reports
+ * their symbols, at most a few times a second while scrolling.
+ */
+function useVisibleRows(rows: CoinRow[], onChange?: (symbols: string[]) => void) {
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
+  const callback = useRef(onChange);
+  useEffect(() => {
+    callback.current = onChange;
+  });
+  const key = rows.map((r) => r.symbol).join(",");
+
+  useEffect(() => {
+    const body = tbodyRef.current;
+    if (!body || !callback.current) return;
+    const visible = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const report = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        // Keep table order so the list is stable between reports.
+        const ordered = key.split(",").filter((s) => visible.has(s));
+        callback.current?.(ordered);
+      }, 250);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const symbol = (e.target as HTMLElement).dataset.symbol;
+          if (!symbol) continue;
+          if (e.isIntersecting) visible.add(symbol);
+          else visible.delete(symbol);
+        }
+        report();
+      },
+      { rootMargin: "600px 0px" },
+    );
+    body.querySelectorAll<HTMLElement>("tr[data-symbol]").forEach((tr) => observer.observe(tr));
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [key]);
+
+  return tbodyRef;
+}
+
 function usePriceFlash(price: number) {
   const prev = useRef(price);
   const [cls, setCls] = useState("");
@@ -147,6 +244,33 @@ function usePriceFlash(price: number) {
     return () => cancelAnimationFrame(id);
   }, [price]);
   return cls;
+}
+
+function RsiTitle({ timeframe }: { timeframe: Timeframe }) {
+  return (
+    <span title={`RSI دوره ${TABLE_RSI_PERIOD} روی تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}، همراه با قیمت لحظه‌ای`}>
+      RSI <span className="text-[10px] text-slate-500">({TIMEFRAME_LABEL[timeframe]})</span>
+    </span>
+  );
+}
+
+function RsiCell({ value, updating, note }: { value: string | null | undefined; updating: boolean; note: string | null }) {
+  if (value === undefined) return <span className="inline-block h-5 w-10 animate-pulse rounded bg-white/5" />;
+  if (value === null) {
+    return (
+      <span className="text-slate-600" title={note ?? undefined}>
+        —
+      </span>
+    );
+  }
+  const n = Number(value);
+  const cls = n >= 70 ? "bg-rose-500/12 text-rose-300" : n <= 30 ? "bg-emerald-500/12 text-emerald-300" : "text-slate-200";
+  const title = updating ? "کندل جدید بسته شده و محاسبه آن در راه است" : n >= 70 ? "اشباع خرید (۷۰ به بالا)" : n <= 30 ? "اشباع فروش (۳۰ به پایین)" : undefined;
+  return (
+    <span className={`num rounded px-1.5 py-0.5 font-semibold ${cls} ${updating ? "opacity-50" : ""}`} title={title}>
+      {value}
+    </span>
+  );
 }
 
 function TrendCell({ item }: { item: ScanItem | undefined }) {

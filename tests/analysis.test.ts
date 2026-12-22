@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { analyzeCandles, InsufficientDataError } from "@/lib/analysis";
+import { adx, ema, linearRegression } from "@/lib/analysis/indicators";
 import { zigzagPivots } from "@/lib/analysis/swings";
 import { splitCandles } from "@/lib/candles";
 import type { Candle } from "@/lib/types";
@@ -67,6 +68,26 @@ describe("trend detection", () => {
     expect(analyzeCandles(candles, "1h").trend.direction).toBe("up");
   });
 
+  it("explains the decision with four votes and a score out of 5", () => {
+    const candles = pathCandles([100, 110, 104, 115, 108, 120, 112, 126, 118, 124]);
+    const t = analyzeCandles(candles, "1h").trend;
+    expect(t.signals.map((s) => s.id)).toEqual(["structure", "ema", "adx", "regression"]);
+    expect(t.maxScore).toBe(5);
+    expect(t.score).toBeGreaterThanOrEqual(3);
+    expect(t.score).toBe(t.signals.reduce((a, s) => a + s.vote * s.weight, 0));
+  });
+
+  it("only looks at the last 100 candles", () => {
+    // A long old downtrend followed by a clean uptrend of more than 100 candles.
+    const old = pathCandles([300, 260, 280, 230, 250, 200, 215, 170], 10);
+    const recent = pathCandles([170, 180, 175, 188, 182, 196, 189, 204, 197, 212, 205, 220, 214], 10, old[old.length - 1].time + H);
+    const candles = [...old, ...recent];
+    const t = analyzeCandles(candles, "1h").trend;
+    expect(t.windowCandles).toBe(100);
+    expect(t.direction).toBe("up");
+    expect(t.swings.every((s) => s.index >= candles.length - 100)).toBe(true);
+  });
+
   it("refuses to analyse too few candles", () => {
     expect(() => analyzeCandles(pathCandles([100, 101], 5), "1h")).toThrow(InsufficientDataError);
   });
@@ -95,5 +116,31 @@ describe("candle split", () => {
     const { closed, forming } = splitCandles(candles, "1h", now);
     expect(closed).toHaveLength(2);
     expect(forming?.time).toBe(10 * H);
+  });
+});
+
+describe("indicators", () => {
+  it("EMA of a flat series is the series itself", () => {
+    const e = ema(Array(60).fill(5), 20);
+    expect(Number.isNaN(e[18])).toBe(true);
+    expect(e[59]).toBeCloseTo(5);
+  });
+
+  it("ADX is high with +DI on top in a steady rise, and low in a flat market", () => {
+    const rising = pathCandles([100, 160], 80);
+    const r = adx(rising)[rising.length - 1];
+    expect(r.adx).toBeGreaterThan(25);
+    expect(r.plusDi).toBeGreaterThan(r.minusDi);
+    const flat = pathCandles([100, 102, 100, 102, 100, 102, 100, 102, 100, 102, 100], 8);
+    expect(adx(flat)[flat.length - 1].adx).toBeLessThan(20);
+  });
+
+  it("regression gives the side and how clean the move is", () => {
+    const up = Array.from({ length: 100 }, (_, i) => 100 * 1.01 ** i);
+    const reg = linearRegression(up)!;
+    expect(reg.movePercent).toBeGreaterThan(150);
+    expect(reg.r2).toBeCloseTo(1, 5);
+    const zigzag = Array.from({ length: 100 }, (_, i) => (i % 2 ? 101 : 99));
+    expect(linearRegression(zigzag)!.r2).toBeLessThan(0.05);
   });
 });

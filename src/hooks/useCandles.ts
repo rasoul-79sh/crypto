@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchJson } from "@/lib/fetch-json";
+import { isValidCandle } from "@/lib/candles";
 import { getToobitStream, type RawKlinePush } from "@/lib/toobit/stream";
 import { TIMEFRAME_MS, type Candle, type KlinesResponse, type MarketType, type Timeframe } from "@/lib/types";
 
@@ -24,6 +25,9 @@ export interface CandleState {
   lastUpdate: number | null;
 }
 
+/** History (1000) plus the candles that close while the page stays open. */
+const MAX_CLOSED = 1500;
+
 const initial: InternalState = {
   closed: [],
   forming: null,
@@ -44,7 +48,7 @@ function parsePush(p: RawKlinePush, multiplier: number): Candle | null {
     close: Number(p.c),
     volume: Number(p.v) * multiplier,
   };
-  return [c.time, c.open, c.high, c.low, c.close].every((x) => Number.isFinite(x) && x > 0) ? c : null;
+  return isValidCandle(c) ? c : null;
 }
 
 /**
@@ -146,7 +150,7 @@ export function useCandles(
       }
       const next: InternalState = {
         ...s,
-        closed: closed.length > 1000 ? closed.slice(-1000) : closed,
+        closed: closed.length > MAX_CLOSED ? closed.slice(-MAX_CLOSED) : closed,
         forming,
         closedVersion: closedChanged ? s.closedVersion + 1 : s.closedVersion,
         lastUpdate: Date.now(),

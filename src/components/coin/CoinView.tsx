@@ -12,9 +12,15 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
 import { TrendBadge } from "@/components/ui/TrendBadge";
 import { useCandles } from "@/hooks/useCandles";
+import { useHigherCandles } from "@/hooks/useHigherCandles";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
 import { analyzeCandles, type AnalysisResult } from "@/lib/analysis";
+import { ema, emaNext, rsi, rsiNext } from "@/lib/analysis/indicators";
+import { buildHigher } from "@/lib/analysis/pivots";
+import { rsiDataProblem } from "@/lib/candles";
+import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
+import { IndicatorToolbar } from "@/components/chart/IndicatorToolbar";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
 import { CandleCountdown } from "./CandleCountdown";
@@ -41,18 +47,42 @@ export function CoinView({
   const live = liveMap[symbol];
 
   const candles = useCandles(market, symbol, timeframe, info?.contractMultiplier ?? 1);
-  const { closed, closedVersion } = candles;
+  const { closed } = candles;
+  const higher = useHigherCandles(market, symbol, timeframe);
+  const settings = useIndicatorSettings();
+  const { sensitivity, maxPerSide } = settings.levels;
 
   // Analysis runs on CLOSED candles only and is recomputed when a candle closes.
   const analysis = useMemo((): { result: AnalysisResult | null; error: string | null } => {
     if (closed.length === 0) return { result: null, error: null };
     try {
-      return { result: analyzeCandles(closed, timeframe), error: null };
+      return {
+        result: analyzeCandles(closed, timeframe, {
+          srSensitivity: sensitivity,
+          maxZonesPerSide: maxPerSide,
+          higher: buildHigher(timeframe, closed, higher.candles),
+        }),
+        error: null,
+      };
     } catch (err) {
       return { result: null, error: (err as Error).message };
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closedVersion, timeframe]);
+  }, [closed, timeframe, higher.candles, sensitivity, maxPerSide]);
+
+  // Indicators: the closed part is computed once per candle, a live tick only adds one step.
+  const formingClose = candles.forming?.close ?? null;
+  const closes = useMemo(() => closed.map((c) => c.close), [closed]);
+  const rsiPeriod = settings.rsi.period;
+  const rsiBase = useMemo(() => {
+    const problem = closed.length > 0 ? rsiDataProblem(closed, timeframe, rsiPeriod) : null;
+    return problem ? { values: [], state: null, problem } : { ...rsi(closes, rsiPeriod), problem: null };
+  }, [closed, closes, timeframe, rsiPeriod]);
+  const rsiLive = rsiBase.state && formingClose !== null ? rsiNext(rsiBase.state, formingClose) : null;
+  const emaValues = useMemo(() => ema(closes, EMA_PERIOD), [closes]);
+  const emaLast = emaValues[emaValues.length - 1] ?? Number.NaN;
+  const emaLive = Number.isFinite(emaLast) && formingClose !== null ? emaNext(emaLast, formingClose, EMA_PERIOD) : null;
+  const rsiNow = rsiLive ?? rsiBase.values[rsiBase.values.length - 1] ?? Number.NaN;
+  const emaNow = emaLive ?? emaLast;
 
   const changeTf = (tf: Timeframe) => {
     setTimeframe(tf);
@@ -71,7 +101,7 @@ export function CoinView({
     return (
       <ErrorState
         title="این نماد در فهرست نیست"
-        message={`${symbol} جزو ۱۰۰ ارز برتر قابل معامله بازار ${market === "spot" ? "اسپات" : "فیوچرز"} Toobit نیست یا در حال حاضر قابل معامله نیست.`}
+        message={`${symbol} جزو ۵۰۰ ارز برتر قابل معامله بازار ${market === "spot" ? "اسپات" : "فیوچرز"} Toobit نیست یا در حال حاضر قابل معامله نیست.`}
       />
     );
   }
@@ -131,9 +161,29 @@ export function CoinView({
             <Legend color="bg-rose-500" text="مقاومت" box />
             <Legend color="bg-emerald-400" text="خط روند صعودی" />
             <Legend color="bg-rose-400" text="خط روند نزولی" />
+            <Legend color="bg-amber-400" text="EMA 200" />
             <span className="text-slate-500">کندل کم‌رنگ = در حال تشکیل · اسکرول برای زوم، کشیدن برای جابه‌جایی</span>
           </div>
-          <div className="relative h-[560px]">
+          <IndicatorToolbar
+            settings={settings}
+            rsiText={Number.isFinite(rsiNow) ? rsiNow.toFixed(1) : "—"}
+            emaText={Number.isFinite(emaNow) ? formatPrice(emaNow, tick) : "—"}
+            levelsText={analysis.result ? String(analysis.result.levels.supports.length + analysis.result.levels.resistances.length) : "—"}
+          />
+          {closed.length > 0 && (
+            <DataNotes
+              notes={[
+                settings.rsi.visible && rsiBase.problem ? `RSI نمایش داده نشد: ${rsiBase.problem}` : null,
+                settings.ema200.visible && closed.length < EMA_PERIOD
+                  ? `EMA 200 حداقل ${EMA_PERIOD} کندل بسته لازم دارد؛ این ارز در این تایم‌فریم ${closed.length} کندل دارد.`
+                  : null,
+                settings.levels.visible && higher.failed.length > 0
+                  ? `کندل‌های ${higher.failed.map((t) => TIMEFRAME_LABEL[t]).join(" و ")} دریافت نشد؛ سطوح فعلاً بدون تأیید آن‌ها محاسبه شده‌اند.`
+                  : null,
+              ]}
+            />
+          )}
+          <div className={`relative ${settings.rsi.visible ? "h-[720px]" : "h-[560px]"}`}>
             {candles.error ? (
               <div className="absolute inset-0 grid place-items-center p-6">
                 <ErrorState title="دریافت کندل‌ها ناموفق بود" message={candles.error} onRetry={candles.reload} />
@@ -146,6 +196,10 @@ export function CoinView({
                   analysis={analysis.result}
                   tickSize={tick}
                   resetKey={`${market}:${symbol}:${timeframe}`}
+                  ema={settings.ema200.visible ? { values: emaValues, live: emaLive } : null}
+                  rsi={settings.rsi.visible ? { values: rsiBase.values, live: rsiLive } : null}
+                  rsiPeriod={rsiPeriod}
+                  showZones={settings.levels.visible}
                 />
                 {candles.loading && closed.length === 0 && (
                   <div className="absolute inset-0 grid place-items-center text-sm text-slate-400">در حال دریافت کندل‌ها از Toobit…</div>
@@ -179,6 +233,19 @@ function Metric({ label, value, cls = "text-white", big }: { label: string; valu
       <p className="text-[11px] text-slate-500">{label}</p>
       <p className={`num font-bold ${big ? "text-2xl" : "text-lg"} ${cls}`}>{value}</p>
     </div>
+  );
+}
+
+/** Honest notes about an indicator that could not be computed, instead of a wrong line. */
+function DataNotes({ notes }: { notes: (string | null)[] }) {
+  const shown = notes.filter((n) => n !== null);
+  if (shown.length === 0) return null;
+  return (
+    <ul className="space-y-1 border-b border-white/5 bg-amber-500/[0.06] px-4 py-2 text-[11px] text-amber-300">
+      {shown.map((n) => (
+        <li key={n}>{n}</li>
+      ))}
+    </ul>
   );
 }
 

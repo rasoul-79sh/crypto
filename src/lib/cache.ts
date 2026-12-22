@@ -26,6 +26,11 @@ export class TtlCache<T> {
 
   set(key: string, value: T, ttlMs: number): void {
     if (this.store.size >= this.maxEntries) {
+      // First drop everything that already expired, so memory stays bounded by live entries.
+      const now = Date.now();
+      for (const [k, e] of this.store) if (e.expiresAt <= now) this.store.delete(k);
+    }
+    if (this.store.size >= this.maxEntries) {
       const oldest = this.store.keys().next().value;
       if (oldest !== undefined) this.store.delete(oldest);
     }
