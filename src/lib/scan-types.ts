@@ -1,5 +1,9 @@
+import type { RsiState } from "@/lib/analysis/indicators";
 import type { PriceZone, TrendDirection } from "@/lib/analysis/types";
 import type { MarketType, Timeframe } from "@/lib/types";
+
+/** RSI after the last closed candle; the browser adds the live price to it (see lib/rsi.ts). */
+export type ScanRsi = ({ ok: true; time: number } & RsiState) | { ok: false; reason: string };
 
 export type ScanItem =
   | {
@@ -12,8 +16,9 @@ export type ScanItem =
       basedOnCandleTime: number;
       nearestSupport: PriceZone | null;
       nearestResistance: PriceZone | null;
+      rsi: ScanRsi;
     }
-  | { symbol: string; ok: false; error: string };
+  | { symbol: string; ok: false; error: string; /** Temporary failure: worth asking again. */ retryable: boolean; rsi: ScanRsi };
 
 export interface ScanResponse {
   market: MarketType;

@@ -12,6 +12,6 @@ export const serverConfig = {
   secretKey: process.env.TOOBIT_SECRET_KEY ?? "",
   requestTimeoutMs: 10_000,
   /** Requests per second we allow ourselves (Toobit allows far more). */
-  maxRequestsPerSecond: 8,
-  maxConcurrent: 4,
+  maxRequestsPerSecond: 15,
+  maxConcurrent: 6,
 } as const;

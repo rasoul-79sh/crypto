@@ -1,58 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { directionFor, validateAlerts, type PriceAlert } from "./alerts-core";
-import { createLocalStore } from "./local-store";
-import type { MarketType } from "./types";
-
 export * from "./alerts-core";
-
-const EMPTY: PriceAlert[] = [];
-const store = createLocalStore<PriceAlert[]>("toobit-ta:alerts", EMPTY, (raw) => {
-  const list = validateAlerts(raw);
-  return list.length ? list : EMPTY;
-});
-
-export function useAlerts(): PriceAlert[] {
-  return useSyncExternalStore(store.subscribe, store.get, store.getServerSnapshot);
-}
-
-export function getAlerts(): PriceAlert[] {
-  return store.get();
-}
-
-export function subscribeAlerts(listener: () => void) {
-  return store.subscribe(listener);
-}
-
-export function addAlert(input: { market: MarketType; symbol: string; base: string; target: number; currentPrice: number }) {
-  const alert: PriceAlert = {
-    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    market: input.market,
-    symbol: input.symbol,
-    base: input.base,
-    target: input.target,
-    direction: directionFor(input.target, input.currentPrice),
-    createdPrice: input.currentPrice,
-    createdAt: Date.now(),
-    triggeredAt: null,
-    triggeredPrice: null,
-  };
-  store.set((prev) => [...prev, alert]);
-  return alert;
-}
-
-export function removeAlert(id: string) {
-  store.set((prev) => prev.filter((a) => a.id !== id));
-}
-
-export function clearTriggeredAlerts() {
-  store.set((prev) => prev.filter((a) => a.triggeredAt == null));
-}
-
-export function markTriggered(id: string, price: number) {
-  store.set((prev) => prev.map((a) => (a.id === id && a.triggeredAt == null ? { ...a, triggeredAt: Date.now(), triggeredPrice: price } : a)));
-}
 
 // ---------------------------------------------------------------------------
 // Notification + sound

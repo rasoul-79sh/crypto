@@ -10,6 +10,8 @@ export interface LocalStore<T> {
   set(next: T | ((prev: T) => T)): void;
   subscribe(listener: () => void): () => void;
   getServerSnapshot(): T;
+  /** Re-reads what is saved now, so a change made a moment ago in another tab is not overwritten. */
+  refresh(): void;
 }
 
 export function createLocalStore<T>(key: string, initial: T, validate: (raw: unknown) => T): LocalStore<T> {
@@ -59,5 +61,15 @@ export function createLocalStore<T>(key: string, initial: T, validate: (raw: unk
     };
   };
 
-  return { get, set, subscribe, getServerSnapshot: () => initial };
+  const refresh = () => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      // Nothing saved (e.g. storage is blocked): keep the in-memory value.
+      if (raw != null) cache = validate(JSON.parse(raw));
+    } catch {
+      // Unreadable: keep the in-memory value.
+    }
+  };
+
+  return { get, set, subscribe, getServerSnapshot: () => initial, refresh };
 }

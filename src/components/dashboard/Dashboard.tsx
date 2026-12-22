@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useRsiReadings } from "@/hooks/useRsiReadings";
 import { useScan } from "@/hooks/useScan";
 import type { TrendDirection } from "@/lib/analysis/types";
+import { nextRsiSort, sortByRsi, type RsiSort } from "@/lib/rsi";
 import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
@@ -28,15 +30,17 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [rsiSort, setRsiSort] = useState<RsiSort>(null);
+  const [visibleSymbols, setVisibleSymbols] = useState<string[]>(NO_SYMBOLS);
 
   const { data, error, loading } = useMarkets(market);
   const symbols = useMemo(() => data?.items.map((m) => m.symbol) ?? [], [data]);
-  const live = useLiveTickers(symbols);
-  // Fixed trend columns (15m / 1h / 4h) plus the selected timeframe for filters and stats.
-  const scan15m = useScan(market, "15m", symbols);
-  const scan1h = useScan(market, "1h", symbols);
-  const scan4h = useScan(market, "4h", symbols);
-  const scan1d = useScan(market, "1d", timeframe === "1d" ? symbols : NO_SYMBOLS);
+  // Fixed trend columns (1h / 4h / daily). The selected timeframe drives filters and stats;
+  // 15m has no column, so it is only scanned while it is the selected one.
+  const scan1h = useScan(market, "1h", symbols, timeframe === "1h");
+  const scan4h = useScan(market, "4h", symbols, timeframe === "4h");
+  const scan1d = useScan(market, "1d", symbols, timeframe === "1d");
+  const scan15m = useScan(market, "15m", timeframe === "15m" ? symbols : NO_SYMBOLS, true);
   const scan = { "15m": scan15m, "1h": scan1h, "4h": scan4h, "1d": scan1d }[timeframe];
   const favKeys = useFavoriteKeys();
 
@@ -45,25 +49,23 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
     router.replace(`${pathname}?tf=${tf}`, { scroll: false });
   };
 
+  // Live prices are merged only into the rows on screen (see below).
   const rows: CoinRow[] = useMemo(
     () =>
-      (data?.items ?? []).map((m) => {
-        const t = live[m.symbol];
-        return {
-          ...m,
-          livePrice: t?.price ?? m.lastPrice,
-          liveChange: t?.changePercent ?? m.changePercent24h,
-          liveQuoteVolume: t && Number.isFinite(t.quoteVolume) ? t.quoteVolume : m.quoteVolume24h,
-          isLive: !!t,
-          scan: scan.results[m.symbol],
-          trends: {
-            "15m": scan15m.results[m.symbol],
-            "1h": scan1h.results[m.symbol],
-            "4h": scan4h.results[m.symbol],
-          },
-        };
-      }),
-    [data, live, scan.results, scan15m.results, scan1h.results, scan4h.results],
+      (data?.items ?? []).map((m) => ({
+        ...m,
+        livePrice: m.lastPrice,
+        liveChange: m.changePercent24h,
+        liveQuoteVolume: m.quoteVolume24h,
+        isLive: false,
+        scan: scan.results[m.symbol],
+        trends: {
+          "1h": scan1h.results[m.symbol],
+          "4h": scan4h.results[m.symbol],
+          "1d": scan1d.results[m.symbol],
+        },
+      })),
+    [data, scan.results, scan1h.results, scan4h.results, scan1d.results],
   );
 
   const stats = useMemo(() => {
@@ -90,6 +92,32 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
     });
   }, [rows, query, filter, favKeys, market]);
 
+  // All coins are on one page. Live prices are streamed only for the rows on screen
+  // (plus a margin), so scrolling through 500 coins stays smooth.
+  // Sorted by name, so a new row order alone does not resubscribe the stream.
+  const streamSymbols = useMemo(() => [...visibleSymbols].sort(), [visibleSymbols]);
+  const live = useLiveTickers(streamSymbols);
+  const rsi = useRsiReadings(data?.items, data?.updatedAt ?? 0, scan.results, timeframe, live);
+  // While sorted, the column shows exactly the values the order is based on (refreshed every 10 s).
+  const shownRsi = rsiSort ? rsi.snapshot : rsi.live;
+  const sorted = useMemo(() => sortByRsi(filtered, rsi.snapshot, rsiSort), [filtered, rsi.snapshot, rsiSort]);
+  const rsiCount = useMemo(() => Object.values(rsi.snapshot).filter((r) => r?.value != null).length, [rsi.snapshot]);
+  const tableRows: CoinRow[] = useMemo(
+    () =>
+      sorted.map((r) => {
+        const t = live[r.symbol];
+        if (!t) return r;
+        return {
+          ...r,
+          livePrice: t.price,
+          liveChange: t.changePercent,
+          liveQuoteVolume: Number.isFinite(t.quoteVolume) ? t.quoteVolume : r.liveQuoteVolume,
+          isLive: true,
+        };
+      }),
+    [sorted, live],
+  );
+
   const scanning = scan.progress.total > 0 && scan.progress.done < scan.progress.total;
 
   return (
@@ -99,7 +127,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           <p className="text-xs font-semibold tracking-widest text-sky-400">{market.toUpperCase()} · TOOBIT</p>
           <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">{MARKET_TITLE[market]}</h1>
           <p className="mt-1 text-sm text-slate-400">
-            ۱۰۰ ارز برتر قابل معامله براساس حجم ۲۴ ساعته · تحلیل روی کندل‌های بسته‌شده تایم‌فریم {TIMEFRAME_LABEL[timeframe]}
+            ۵۰۰ ارز برتر قابل معامله براساس حجم ۲۴ ساعته · تحلیل روی کندل‌های بسته‌شده تایم‌فریم {TIMEFRAME_LABEL[timeframe]}
           </p>
         </div>
         <TimeframeSelector value={timeframe} onChange={changeTf} />
@@ -139,7 +167,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
               className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-3 pr-9 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-500/50"
             />
           </div>
-          <div className="flex gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {(
               [
                 ["all", "همه"],
@@ -159,6 +187,18 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
                 {label}
               </button>
             ))}
+            <span className="mx-1 h-5 w-px bg-white/10" />
+            <button
+              type="button"
+              onClick={() => setRsiSort(nextRsiSort(rsiSort))}
+              aria-pressed={rsiSort !== null}
+              title={`مرتب‌سازی همه ارزها بر اساس RSI تایم‌فریم ${TIMEFRAME_LABEL[timeframe]} (کلیک: کم به زیاد، زیاد به کم، خاموش)`}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                rsiSort ? "bg-sky-500/20 text-sky-200" : "text-slate-400 hover:bg-white/5 hover:text-white"
+              }`}
+            >
+              {rsiSort === "asc" ? "RSI: کم به زیاد ▲" : rsiSort === "desc" ? "RSI: زیاد به کم ▼" : "مرتب‌سازی RSI ↕"}
+            </button>
           </div>
         </div>
 
@@ -169,7 +209,28 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
         ) : loading && !data ? (
           <TableSkeleton />
         ) : (
-          <CoinTable rows={filtered} market={market} timeframe={timeframe} />
+          <>
+            <CoinTable
+              rows={tableRows}
+              market={market}
+              timeframe={timeframe}
+              rsi={shownRsi}
+              rsiSort={rsiSort}
+              onRsiSort={setRsiSort}
+              onVisibleSymbolsChange={setVisibleSymbols}
+            />
+            {tableRows.length > 0 && (
+              <p className="border-t border-white/5 p-4 text-center text-xs text-slate-500">
+                نمایش همه <span className="num text-slate-300">{tableRows.length}</span> ارز
+                {rsiSort && (
+                  <>
+                    {" "}
+                    · RSI برای <span className="num text-slate-300">{rsiCount}</span> ارز از {data?.items.length} آماده است؛ بقیه در انتهای جدول‌اند
+                  </>
+                )}
+              </p>
+            )}
+          </>
         )}
       </section>
 

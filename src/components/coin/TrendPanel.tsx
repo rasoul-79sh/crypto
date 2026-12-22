@@ -18,15 +18,40 @@ export function TrendPanel({ analysis, tickSize }: { analysis: AnalysisResult; t
   return (
     <div className="glass rounded-2xl p-5">
       <div className="flex items-center justify-between">
-        <h2 className="font-bold text-white">استراتژی ۱: ساختار روند</h2>
+        <h2 className="font-bold text-white">استراتژی ۱: تشخیص روند</h2>
         <TrendBadge direction={t.direction} />
       </div>
       <p className="mt-3 text-sm leading-7 text-slate-300">{t.reason}</p>
 
+      <ul className="mt-3 space-y-1.5">
+        {t.signals.map((sig) => (
+          <li key={sig.id} className="rounded-lg border border-white/5 bg-black/20 p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-200">
+                {sig.name}
+                {sig.weight > 1 && <span className="num mr-1 text-[10px] font-normal text-slate-500">(وزن {sig.weight})</span>}
+              </span>
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  sig.vote > 0 ? "bg-emerald-500/15 text-emerald-300" : sig.vote < 0 ? "bg-rose-500/15 text-rose-300" : "bg-slate-500/15 text-slate-300"
+                }`}
+              >
+                {sig.vote > 0 ? "صعودی" : sig.vote < 0 ? "نزولی" : "بی‌نظر"}
+              </span>
+            </div>
+            <p className="mt-1 leading-6 text-slate-400">{sig.detail}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="num mt-2 text-[11px] text-slate-500">
+        امتیاز کل {t.score > 0 ? "+" : ""}
+        {t.score} از ±{t.maxScore} · صعودی از +۳ · نزولی از −۳
+      </p>
+
       {t.direction !== "neutral" && (
         <div className="mt-3">
           <div className="flex justify-between text-[11px] text-slate-500">
-            <span>هم‌جهتی ساختار اخیر</span>
+            <span>قدرت روند (موافقت روش‌ها)</span>
             <span className="num">{Math.round(t.strength * 100)}%</span>
           </div>
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/5">
@@ -98,7 +123,7 @@ export function TrendPanel({ analysis, tickSize }: { analysis: AnalysisResult; t
         </div>
       )}
       <p className="mt-4 text-[11px] text-slate-500">
-        براساس {analysis.candleCount} کندل بسته‌شده · آخرین کندل: {formatTime(analysis.basedOnCandleTime)}
+        روند براساس {t.windowCandles} کندل بسته‌شده اخیر · آخرین کندل: {formatTime(analysis.basedOnCandleTime)}
       </p>
     </div>
   );
