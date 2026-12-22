@@ -1,5 +1,7 @@
 import "server-only";
 
+export type Priority = "high" | "normal" | "low";
+
 /**
  * Token-bucket limiter with a concurrency cap. Every outgoing Toobit request
  * goes through `schedule`, so a burst (e.g. scanning 100 symbols) is spread out.
@@ -8,9 +10,11 @@ export class RateLimiter {
   private tokens: number;
   private lastRefill = Date.now();
   private running = 0;
-  /** High priority (market lists, a coin's chart, alerts) always runs before bulk scans. */
-  private readonly queue: Array<() => void> = [];
-  private readonly lowQueue: Array<() => void> = [];
+  /**
+   * high = market lists, a coin's chart, alerts; normal = bulk scan of the timeframe
+   * the user is looking at; low = the other bulk scans.
+   */
+  private readonly queues: Record<Priority, Array<() => void>> = { high: [], normal: [], low: [] };
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -20,9 +24,9 @@ export class RateLimiter {
     this.tokens = ratePerSecond;
   }
 
-  schedule<T>(task: () => Promise<T>, priority: "high" | "low" = "high"): Promise<T> {
+  schedule<T>(task: () => Promise<T>, priority: Priority = "high"): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      (priority === "low" ? this.lowQueue : this.queue).push(() => {
+      this.queues[priority].push(() => {
         this.running++;
         task()
           .then(resolve, reject)
@@ -44,10 +48,11 @@ export class RateLimiter {
 
   private drain() {
     this.refill();
-    const pending = () => this.queue.length + this.lowQueue.length;
+    const { high, normal, low } = this.queues;
+    const pending = () => high.length + normal.length + low.length;
     while (pending() > 0 && this.running < this.maxConcurrent && this.tokens >= 1) {
       this.tokens -= 1;
-      (this.queue.length > 0 ? this.queue : this.lowQueue).shift()!();
+      (high.shift() ?? normal.shift() ?? low.shift())!();
     }
     if (pending() > 0 && this.running < this.maxConcurrent && !this.timer) {
       const waitMs = Math.ceil(((1 - this.tokens) / this.ratePerSecond) * 1000);

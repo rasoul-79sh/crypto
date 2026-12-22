@@ -1,6 +1,6 @@
 import "server-only";
 import { serverConfig } from "@/lib/config";
-import { RateLimiter } from "./rate-limiter";
+import { RateLimiter, type Priority } from "./rate-limiter";
 
 /** Error raised for any failed call to Toobit. Never swallowed into fake data. */
 export class ToobitError extends Error {
@@ -33,7 +33,7 @@ type Query = Record<string, string | number | undefined>;
 export async function toobitPublicGet<T>(
   path: string,
   query: Query = {},
-  priority: "high" | "low" = "high",
+  priority: Priority = "high",
 ): Promise<T> {
   const url = new URL(path, serverConfig.restBase);
   for (const [key, value] of Object.entries(query)) {

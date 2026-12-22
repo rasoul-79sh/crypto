@@ -71,6 +71,15 @@ export interface TrendResult {
 
 export type ZoneKind = "support" | "resistance";
 
+/** One explainable component of a zone's 0–100 score. */
+export interface ZoneScorePart {
+  id: "touches" | "reaction" | "volume" | "recency" | "hold" | "mtf" | "pivot";
+  /** Persian name shown to the user. */
+  name: string;
+  points: number;
+  max: number;
+}
+
 export interface PriceZone {
   id: string;
   kind: ZoneKind;
@@ -79,9 +88,26 @@ export interface PriceZone {
   center: number;
   /** Swing points that formed this zone. */
   swingCount: number;
-  /** Number of separate times price came back into the zone. */
+  /** Separate visits that ended in a real rejection (weak visits are not counted). */
   touches: number;
+  /** Decisive closes through the zone. */
+  breaks: number;
+  /** Validity score, 0..100. */
   strength: number;
+  /** Where the score comes from (points already scaled so that they sum to `strength`). */
+  scoreParts: ZoneScorePart[];
+  /** Average distance price moved away after a rejection, in ATRs. */
+  avgReactionAtr: number;
+  /** Volume at the rejections relative to normal volume (1 = normal); null when unknown. */
+  relativeVolume: number | null;
+  /** Was the opposite role before being broken, and has since been confirmed from this side. */
+  flipped: boolean;
+  /** Price is inside the zone right now. */
+  testing: boolean;
+  /** Timeframes that confirm the zone, e.g. ["1h", "4h"]. */
+  timeframes: string[];
+  /** Classic pivot (P, R1, S1, …) that falls in the zone. */
+  pivotLabel: string | null;
   /** Time of the earliest pivot of the zone — the drawing starts here and extends right. */
   startTime: number;
   lastTouchTime: number;
@@ -104,14 +130,22 @@ export interface AnalysisResult {
   candleCount: number;
 }
 
+export type SrSensitivity = "low" | "medium" | "high";
+
+/** Closed candles of a higher timeframe, used to confirm S/R zones. */
+export interface HigherTimeframe {
+  label: string;
+  candles: Candle[];
+}
+
 export interface AnalysisOptions {
   /** ZigZag reversal threshold as a multiple of the average candle range. */
   zigzagRangeMultiple: number;
-  /** Bars on each side required for a fractal swing (used for S/R). */
-  fractalDepth: number;
-  /** Clustering radius for S/R levels, as a multiple of the average candle range. */
-  levelMergeRangeMultiple: number;
+  /** low = only the strongest zones, high = more (and weaker) zones. */
+  srSensitivity: SrSensitivity;
   maxZonesPerSide: number;
+  /** Higher timeframes for S/R confluence; empty = single timeframe. */
+  higher: HigherTimeframe[];
   /** Minimum closed candles needed before any conclusion is drawn. */
   minCandles: number;
   /** How many of the latest closed candles the trend decision looks at. */
@@ -120,9 +154,9 @@ export interface AnalysisOptions {
 
 export const DEFAULT_ANALYSIS_OPTIONS: AnalysisOptions = {
   zigzagRangeMultiple: 2.5,
-  fractalDepth: 3,
-  levelMergeRangeMultiple: 0.6,
+  srSensitivity: "medium",
   maxZonesPerSide: 4,
+  higher: [],
   minCandles: 60,
   trendWindow: 100,
 };

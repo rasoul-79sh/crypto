@@ -1,6 +1,6 @@
 import { TIMEFRAME_MS, type Candle, type Timeframe } from "@/lib/types";
 import { detectLevels } from "./levels";
-import { averageRange, findFractalSwings, zigzagPivots } from "./swings";
+import { averageRange, zigzagPivots } from "./swings";
 import { detectTrend } from "./trend";
 import {
   DEFAULT_ANALYSIS_OPTIONS,
@@ -35,13 +35,11 @@ export function analyzeCandles(
   const pivots = zigzagPivots(closed, avgRange * o.zigzagRangeMultiple);
   const trend = detectTrend(closed, pivots, avgRange * 0.25, stepMs, o.trendWindow);
 
-  const fractals = findFractalSwings(closed, o.fractalDepth);
-  const levels = detectLevels(
-    closed,
-    fractals,
-    avgRange * o.levelMergeRangeMultiple,
-    o.maxZonesPerSide,
-  );
+  const levels = detectLevels(closed, timeframe, {
+    sensitivity: o.srSensitivity,
+    maxPerSide: o.maxZonesPerSide,
+    higher: o.higher,
+  });
 
   const last = closed[closed.length - 1];
   return {

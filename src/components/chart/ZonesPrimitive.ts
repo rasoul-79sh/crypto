@@ -126,13 +126,19 @@ export class ZonesPrimitive implements ISeriesPrimitive<Time> {
     this.params?.requestUpdate();
   }
 
-  /** Keep zones inside the price autoscale so they are always visible. */
+  /**
+   * Keep the nearest zone of each side inside the price autoscale. Farther zones are
+   * drawn when they fit, but they may not squash the candles.
+   */
   autoscaleInfo() {
-    if (this.zones.length === 0) return null;
+    const nearest = (["support", "resistance"] as const)
+      .map((k) => this.zones.find((z) => z.kind === k)) // setZones gets each side sorted by distance
+      .filter((z) => z !== undefined);
+    if (nearest.length === 0) return null;
     return {
       priceRange: {
-        minValue: Math.min(...this.zones.map((z) => z.low)),
-        maxValue: Math.max(...this.zones.map((z) => z.high)),
+        minValue: Math.min(...nearest.map((z) => z.low)),
+        maxValue: Math.max(...nearest.map((z) => z.high)),
       },
     };
   }

@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { StarIcon } from "@/components/ui/HeaderMenus";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useRsiReadings } from "@/hooks/useRsiReadings";
 import { useScan } from "@/hooks/useScan";
 import { removeFavorite, useFavorites, type Favorite } from "@/lib/favorites";
 import type { MarketType } from "@/lib/types";
@@ -66,6 +67,8 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
   const s4h = useScan(market, "4h", symbols);
   const s1d = useScan(market, "1d", symbols);
 
+  const rsi = useRsiReadings(listed, data?.updatedAt ?? 0, s4h.results, "4h", live);
+
   const rows: CoinRow[] = useMemo(
     () =>
       listed.map((m) => {
@@ -109,7 +112,7 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
         </div>
       ) : (
         <>
-          {rows.length > 0 && <CoinTable rows={rows} market={market} timeframe="4h" />}
+          {rows.length > 0 && <CoinTable rows={rows} market={market} timeframe="4h" rsi={rsi.live} />}
           {missing.length > 0 && (
             <ul className="border-t border-white/5 p-4 text-xs text-slate-500">
               {missing.map((f) => (
