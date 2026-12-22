@@ -5,13 +5,11 @@ import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
-  HistogramSeries,
   LineSeries,
   LineStyle,
   createChart,
   createSeriesMarkers,
   type CandlestickData,
-  type HistogramData,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
@@ -40,16 +38,6 @@ function toCandle(c: Candle, forming: boolean): CandlestickData<Time> {
   if (!forming) return base;
   const color = up ? UP_FORMING : DOWN_FORMING;
   return { ...base, color, wickColor: color, borderColor: up ? UP : DOWN };
-}
-
-function toVolume(c: Candle, forming: boolean): HistogramData<Time> {
-  const up = c.close >= c.open;
-  const alpha = forming ? 0.25 : 0.45;
-  return {
-    time: toChartTime(c.time),
-    value: c.volume,
-    color: up ? `rgba(16,185,129,${alpha})` : `rgba(244,63,94,${alpha})`,
-  };
 }
 
 /** e.g. "R1 · 78 · 4h ⇄": rank, score, confirming higher timeframes, role change. */
@@ -95,7 +83,6 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const trendRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const zonesRef = useRef<ZonesPrimitive | null>(null);
@@ -122,7 +109,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
         horzLines: { color: "rgba(148, 163, 184, 0.06)" },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "rgba(148, 163, 184, 0.15)", scaleMargins: { top: 0.08, bottom: 0.22 } },
+      rightPriceScale: { borderColor: "rgba(148, 163, 184, 0.15)", scaleMargins: { top: 0.08, bottom: 0.08 } },
       timeScale: {
         borderColor: "rgba(148, 163, 184, 0.15)",
         timeVisible: true,
@@ -141,13 +128,6 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       wickUpColor: UP,
       wickDownColor: DOWN,
     });
-    const volume = chart.addSeries(HistogramSeries, {
-      priceScaleId: "volume",
-      priceFormat: { type: "volume" },
-      lastValueVisible: false,
-      priceLineVisible: false,
-    });
-    chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
     const trend = chart.addSeries(LineSeries, {
       lineWidth: 2,
@@ -164,7 +144,6 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
 
     chartRef.current = chart;
     candleRef.current = candles;
-    volumeRef.current = volume;
     trendRef.current = trend;
     zonesRef.current = zones;
     markersRef.current = markers;
@@ -173,7 +152,6 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       chart.remove();
       chartRef.current = null;
       candleRef.current = null;
-      volumeRef.current = null;
       trendRef.current = null;
       zonesRef.current = null;
       markersRef.current = null;
@@ -196,14 +174,12 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
     });
   }, [tickSize, closed]);
 
-  // Candles + volume. Full reload on new history; cheap `update` for live ticks.
+  // Candles. Full reload on new history; cheap `update` for live ticks.
   useEffect(() => {
     const cs = candleRef.current;
-    const vs = volumeRef.current;
-    if (!cs || !vs) return;
+    if (!cs) return;
     if (closed.length === 0) {
       cs.setData([]);
-      vs.setData([]);
       loadedKeyRef.current = "";
       lastClosedRef.current = [];
       return;
@@ -216,13 +192,8 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
     const fullReload = loadedKeyRef.current !== resetKey || (closed !== prev && !appended);
     if (fullReload) {
       const data = closed.map((c) => toCandle(c, false));
-      const vol = closed.map((c) => toVolume(c, false));
-      if (forming) {
-        data.push(toCandle(forming, true));
-        vol.push(toVolume(forming, true));
-      }
+      if (forming) data.push(toCandle(forming, true));
       cs.setData(data);
-      vs.setData(vol);
       if (loadedKeyRef.current !== resetKey) {
         chartRef.current?.timeScale().setVisibleLogicalRange({
           from: Math.max(0, data.length - 150),
@@ -235,12 +206,8 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       if (appended) {
         const justClosed = closed[closed.length - 1];
         cs.update(toCandle(justClosed, false));
-        vs.update(toVolume(justClosed, false));
       }
-      if (forming) {
-        cs.update(toCandle(forming, true));
-        vs.update(toVolume(forming, true));
-      }
+      if (forming) cs.update(toCandle(forming, true));
     }
     lastClosedRef.current = closed;
   }, [closed, forming, resetKey]);
