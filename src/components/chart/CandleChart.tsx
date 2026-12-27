@@ -23,6 +23,7 @@ import type { AnalysisResult, PriceZone } from "@/lib/analysis/types";
 import { priceDecimals } from "@/lib/format";
 import type { Candle } from "@/lib/types";
 import { HighlightsPrimitive } from "./HighlightsPrimitive";
+import { PlanPrimitive } from "./PlanPrimitive";
 import { ZonesPrimitive, type ChartZone } from "./ZonesPrimitive";
 
 const UP = "#10b981";
@@ -51,6 +52,15 @@ function toCandle(c: Candle, forming: boolean): CandlestickData<Time> {
 /** e.g. "R1 · 78 · 4h ⇄": rank, score, confirming higher timeframes, role change. */
 const zoneLabel = (side: "R" | "S", i: number, z: PriceZone) =>
   [`${side}${i + 1}`, z.strength, ...(z.timeframes.length ? [z.timeframes.join("+")] : [])].join(" · ") + (z.flipped ? " ⇄" : "");
+
+/** Trade levels on the chart: a labelled line each, plus a gain / loss area per trade. */
+export interface ChartPlan {
+  lines: { price: number; title: string; tone: "entry" | "stop" | "target" | "wait" }[];
+  /** `from` = open time (ms) of the candle the trade starts on. */
+  boxes: { from: number; entry: number; stop: number; target: number }[];
+}
+const NO_PLAN: ChartPlan = { lines: [], boxes: [] };
+const PLAN_COLOR = { entry: "#e2e8f0", stop: DOWN, target: UP, wait: "#38bdf8" };
 
 /** Closed values plus the value of the forming candle. `values[i]` belongs to `closed[i]`. */
 export interface IndicatorLine {
@@ -89,9 +99,10 @@ export interface CandleChartProps {
   reversals?: ReversalSignal[];
   /** Scrolls to this candle (open time) whenever the object changes. */
   focus?: { time: number } | null;
+  plan?: ChartPlan;
 }
 
-export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones, reversals = NO_REVERSALS, focus = null }: CandleChartProps) {
+export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones, reversals = NO_REVERSALS, focus = null, plan = NO_PLAN }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -99,6 +110,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const zonesRef = useRef<ZonesPrimitive | null>(null);
   const highlightsRef = useRef<HighlightsPrimitive | null>(null);
+  const planRef = useRef<PlanPrimitive | null>(null);
   const loadedKeyRef = useRef<string>("");
   const lastClosedRef = useRef<Candle[]>([]);
   const emaRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -156,6 +168,8 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
     candles.attachPrimitive(zones);
     const highlights = new HighlightsPrimitive();
     candles.attachPrimitive(highlights);
+    const planBoxes = new PlanPrimitive();
+    candles.attachPrimitive(planBoxes);
     const markers = createSeriesMarkers(candles, []);
 
     chartRef.current = chart;
@@ -163,6 +177,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
     trendRef.current = trend;
     zonesRef.current = zones;
     highlightsRef.current = highlights;
+    planRef.current = planBoxes;
     markersRef.current = markers;
 
     return () => {
@@ -172,6 +187,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       trendRef.current = null;
       zonesRef.current = null;
       highlightsRef.current = null;
+      planRef.current = null;
       markersRef.current = null;
       emaRef.current = null;
       rsiRef.current = null;
@@ -383,6 +399,26 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       })),
     );
   }, [reversals]);
+
+  // Entry, stop and target of the signal and of the user's own buys.
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs) return;
+    const lines = plan.lines.map((l) =>
+      cs.createPriceLine({
+        price: l.price,
+        title: l.title,
+        color: PLAN_COLOR[l.tone],
+        lineWidth: 1,
+        lineStyle: l.tone === "wait" ? LineStyle.Dotted : LineStyle.Dashed,
+        axisLabelVisible: true,
+      }),
+    );
+    planRef.current?.setBoxes(plan.boxes.map((b) => ({ ...b, from: toChartTime(b.from) })));
+    return () => {
+      if (candleRef.current) lines.forEach((l) => cs.removePriceLine(l));
+    };
+  }, [plan]);
 
   // Bring a chosen candle to the middle of the chart, keeping the zoom.
   useEffect(() => {

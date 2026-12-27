@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { CandleChart } from "@/components/chart/CandleChart";
+import { CandleChart, type ChartPlan } from "@/components/chart/CandleChart";
+import { PositionsPanel } from "@/components/signal/PositionsPanel";
+import { SignalPanel } from "@/components/signal/SignalPanel";
 import { AlertButton } from "@/components/alerts/AlertButton";
 import { CoinAvatar } from "@/components/ui/CoinLogo";
 import { StarIcon } from "@/components/ui/HeaderMenus";
@@ -15,6 +17,7 @@ import { useCandles } from "@/hooks/useCandles";
 import { useHigherCandles } from "@/hooks/useHigherCandles";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useSpotSignal } from "@/hooks/useSpotSignal";
 import { analyzeCandles, type AnalysisResult } from "@/lib/analysis";
 import { ema, emaNext, rsi, rsiNext } from "@/lib/analysis/indicators";
 import { detectReversals } from "@/lib/analysis/reversals";
@@ -22,8 +25,9 @@ import { buildHigher } from "@/lib/analysis/pivots";
 import { rsiDataProblem } from "@/lib/candles";
 import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
 import { IndicatorToolbar } from "@/components/chart/IndicatorToolbar";
+import { usePositions } from "@/lib/my-positions";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
-import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
+import { TIMEFRAME_LABEL, TIMEFRAME_MS, type MarketType, type Timeframe } from "@/lib/types";
 import { CandleCountdown } from "./CandleCountdown";
 import { LevelsPanel } from "./LevelsPanel";
 import { ReversalsPanel } from "./ReversalsPanel";
@@ -86,6 +90,42 @@ export function CoinView({
   );
   const markedCount = reversals.filter((s) => s.status === "worked" || s.status === "pending").length;
   const chartBox = useRef<HTMLDivElement>(null);
+
+  // Buy / wait / avoid: spot only, because the rules only know buying.
+  const isSpot = market === "spot";
+  const { signal, error: signalError } = useSpotSignal(isSpot && info ? symbol : null, timeframe);
+  const allPositions = usePositions();
+  const positions = useMemo(() => (isSpot ? allPositions.filter((p) => p.symbol === symbol) : []), [allPositions, isSpot, symbol]);
+  const chartCandles = useMemo(() => (candles.forming ? [...closed, candles.forming] : closed), [closed, candles.forming]);
+  const firstCandle = closed[0]?.time ?? 0;
+  const chartPlan = useMemo((): ChartPlan => {
+    const plan: ChartPlan = { lines: [], boxes: [] };
+    const open = positions.filter((p) => p.soldAt === null);
+    const step = TIMEFRAME_MS[timeframe];
+    for (const p of open) {
+      const usd = `$${p.amount}`;
+      plan.lines.push(
+        { price: p.price, title: `خرید ${usd}`, tone: "entry" },
+        { price: p.target, title: `هدف ${usd}`, tone: "target" },
+        { price: p.stop, title: `حد ضرر ${usd}`, tone: "stop" },
+      );
+      plan.boxes.push({ from: Math.max(firstCandle, Math.floor(p.boughtAt / step) * step), entry: p.price, stop: p.stop, target: p.target });
+    }
+    if (!signal) return plan;
+    if (signal.verdict === "buy" && signal.plan) {
+      if (open.length === 0) {
+        plan.lines.push(
+          { price: signal.plan.entry, title: "ورود", tone: "entry" },
+          { price: signal.plan.target, title: "هدف", tone: "target" },
+          { price: signal.plan.stop, title: "حد ضرر", tone: "stop" },
+        );
+        plan.boxes.push({ from: signal.basedOnCandleTime, entry: signal.plan.entry, stop: signal.plan.stop, target: signal.plan.target });
+      }
+    } else {
+      for (const c of signal.conditions) plan.lines.push({ price: c.trigger, title: c.kind === "breakout" ? "ورود با شکست" : "ورود در برگشت", tone: "wait" });
+    }
+    return plan;
+  }, [positions, signal, timeframe, firstCandle]);
 
   // Indicators: the closed part is computed once per candle, a live tick only adds one step.
   const formingClose = candles.forming?.close ?? null;
@@ -171,6 +211,15 @@ export function CoinView({
         <CandleCountdown timeframe={timeframe} />
       </section>
 
+      {isSpot ? (
+        <div className="grid items-start gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
+          <SignalPanel signal={signal} error={signalError} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} />
+          <PositionsPanel symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} signal={signal} candles={chartCandles} positions={positions} />
+        </div>
+      ) : (
+        <p className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-400">سیگنال خرید فقط برای بازار اسپات است؛ همین ارز را در بخش اسپات باز کنید.</p>
+      )}
+
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* Chart */}
         <section className="glass overflow-hidden rounded-2xl">
@@ -229,6 +278,7 @@ export function CoinView({
                   showZones={settings.levels.visible}
                   reversals={chartReversals}
                   focus={focus}
+                  plan={chartPlan}
                 />
                 {candles.loading && closed.length === 0 && (
                   <div className="absolute inset-0 grid place-items-center text-sm text-slate-400">در حال دریافت کندل‌ها از Toobit…</div>

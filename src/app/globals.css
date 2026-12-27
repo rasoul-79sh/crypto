@@ -57,6 +57,7 @@ button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent
   font-variant-numeric: tabular-nums;
   direction: ltr;
   unicode-bidi: isolate;
+  white-space: nowrap;
 }
 
 @keyframes flash-up {
