@@ -1,5 +1,5 @@
 import { FEE, MAX_HOLD, MIN_RR, type SetupId } from "./engine";
-import type { SpotSignal } from "./types";
+import type { SpotSignal, Verdict } from "./types";
 import { isTimeframe, TIMEFRAME_MS, type Candle, type Timeframe } from "@/lib/types";
 
 /** A spot buy the user wrote down. Nothing is ordered on the exchange. */
@@ -84,6 +84,13 @@ export function advise(p: Position, price: number, signal: SpotSignal | null, ca
     title: "نگه دار",
     reason: signal ? "هنوز نه هدف خورده، نه حد ضرر، و روند هم برنگشته است." : "قیمت بین حد ضرر و هدف است.",
   };
+}
+
+/** The verdict of the closed candles, corrected for where the price is right now. */
+export function liveVerdict(verdict: Verdict, plan: { stop: number; target: number } | null, price: number): Verdict {
+  if (verdict !== "buy" || !plan) return verdict;
+  if (price <= plan.stop) return "avoid";
+  return price > maxEntry(plan) ? "wait" : "buy";
 }
 
 /** Highest price at which the plan still offers enough gain for its risk. */

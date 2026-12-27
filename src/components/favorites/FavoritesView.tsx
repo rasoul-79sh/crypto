@@ -9,9 +9,11 @@ import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
 import { useRsiReadings } from "@/hooks/useRsiReadings";
 import { useScan } from "@/hooks/useScan";
+import { useSignals } from "@/hooks/useSignals";
 import { removeFavorite, useFavorites, type Favorite } from "@/lib/favorites";
 import type { MarketType } from "@/lib/types";
 
+const NO_SYMBOLS: string[] = [];
 const TITLE: Record<MarketType, string> = { spot: "اسپات", futures: "فیوچرز (USDT-M)" };
 
 /** /favorites — the starred coins of this browser, split by market, with live prices and trends. */
@@ -67,6 +69,7 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
   const s4h = useScan(market, "4h", symbols);
   const s1d = useScan(market, "1d", symbols);
 
+  const signals = useSignals(market === "spot" ? symbols : NO_SYMBOLS, NO_SYMBOLS, "4h");
   const rsi = useRsiReadings(listed, data?.updatedAt ?? 0, s4h.results, "4h", live);
 
   const rows: CoinRow[] = useMemo(
@@ -112,7 +115,7 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
         </div>
       ) : (
         <>
-          {rows.length > 0 && <CoinTable rows={rows} market={market} timeframe="4h" rsi={rsi.live} />}
+          {rows.length > 0 && <CoinTable rows={rows} market={market} timeframe="4h" rsi={rsi.live} signals={market === "spot" ? signals : undefined} />}
           {missing.length > 0 && (
             <ul className="border-t border-white/5 p-4 text-xs text-slate-500">
               {missing.map((f) => (

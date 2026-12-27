@@ -6,8 +6,10 @@ import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
 import { useRsiReadings } from "@/hooks/useRsiReadings";
 import { useScan } from "@/hooks/useScan";
+import { useSignals } from "@/hooks/useSignals";
 import type { TrendDirection } from "@/lib/analysis/types";
 import { nextRsiSort, sortByRsi, type RsiSort } from "@/lib/rsi";
+import { liveVerdict } from "@/lib/signal/positions";
 import { TIMEFRAME_LABEL, type MarketsResponse, type MarketType, type Timeframe } from "@/lib/types";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
@@ -15,7 +17,7 @@ import { useFavoriteKeys, favoriteKey } from "@/lib/favorites";
 import { CoinTable, type CoinRow } from "./CoinTable";
 import { StatCard } from "./StatCard";
 
-type Filter = "all" | "favorites" | "reversal" | TrendDirection;
+type Filter = "all" | "buy" | "favorites" | "reversal" | TrendDirection;
 
 const NO_SYMBOLS: string[] = [];
 
@@ -52,6 +54,10 @@ export function Dashboard({
   const scan15m = useScan(market, "15m", timeframe === "15m" ? symbols : NO_SYMBOLS, true);
   const scan = { "15m": scan15m, "1h": scan1h, "4h": scan4h, "1d": scan1d }[timeframe];
   const favKeys = useFavoriteKeys();
+  // Buy signals exist for spot only.
+  const isSpot = market === "spot";
+  const signals = useSignals(isSpot ? symbols : NO_SYMBOLS, visibleSymbols, timeframe);
+  const signalCount = Object.keys(signals).length;
 
   const changeTf = (tf: Timeframe) => {
     setTimeframe(tf);
@@ -96,11 +102,15 @@ export function Dashboard({
         return false;
       }
       if (filter === "favorites") return favKeys.has(favoriteKey(market, r.symbol));
+      if (filter === "buy") {
+        const s = signals[r.symbol];
+        return !!s?.ok && liveVerdict(s.verdict, s.plan, r.lastPrice) === "buy";
+      }
       if (filter === "reversal") return !!(r.scan?.ok && r.scan.reversal);
       if (filter !== "all") return r.scan?.ok && r.scan.direction === filter;
       return true;
     });
-  }, [rows, query, filter, favKeys, market]);
+  }, [rows, query, filter, favKeys, market, signals]);
 
   // All coins are on one page. Live prices are streamed only for the rows on screen
   // (plus a margin), so scrolling through 500 coins stays smooth.
@@ -181,6 +191,7 @@ export function Dashboard({
             {(
               [
                 ["all", "همه"],
+                ...(isSpot ? ([["buy", "✓ سیگنال خرید"]] as const) : []),
                 ["reversal", "کندل بازگشتی ▲"],
                 ["favorites", "★ علاقه‌مندی"],
                 ["up", "صعودی"],
@@ -213,6 +224,12 @@ export function Dashboard({
           </div>
         </div>
 
+        {filter === "buy" && (
+          <p className="border-b border-white/5 px-4 py-2.5 text-[11px] leading-5 text-slate-400">
+            ارزهایی که الان در تایم‌فریم {TIMEFRAME_LABEL[timeframe]} سیگنال خرید دارند. تا این لحظه <span className="num text-slate-200">{Math.min(signalCount, symbols.length)}</span> ارز از{" "}
+            <span className="num text-slate-200">{symbols.length}</span> بررسی شده{signalCount < symbols.length ? "؛ بقیه کم‌کم اضافه می‌شوند." : "."}
+          </p>
+        )}
         {filter === "reversal" && (
           <p className="border-b border-white/5 px-4 py-2.5 text-[11px] leading-5 text-slate-400">
             ارزهایی که در ۳ کندل بسته‌شده آخر تایم‌فریم {TIMEFRAME_LABEL[timeframe]} کندل بازگشتی صعودی داده‌اند.
@@ -237,6 +254,7 @@ export function Dashboard({
               rsiSort={rsiSort}
               onRsiSort={setRsiSort}
               onVisibleSymbolsChange={setVisibleSymbols}
+              signals={isSpot ? signals : undefined}
             />
             {tableRows.length > 0 && !partial && (
               <p className="border-t border-white/5 p-4 text-center text-xs text-slate-500">
