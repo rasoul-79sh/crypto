@@ -9,6 +9,7 @@ export interface IndicatorSettings {
   rsi: { visible: boolean; period: number };
   ema200: { visible: boolean };
   levels: { visible: boolean; sensitivity: SrSensitivity; maxPerSide: number };
+  reversals: { visible: boolean; side: "up" | "both" };
 }
 
 export const RSI_PERIOD = { min: 2, max: 100, default: 14 } as const;
@@ -19,6 +20,7 @@ const DEFAULTS: IndicatorSettings = {
   rsi: { visible: true, period: RSI_PERIOD.default },
   ema200: { visible: true },
   levels: { visible: true, sensitivity: "medium", maxPerSide: LEVELS_PER_SIDE.default },
+  reversals: { visible: true, side: "up" },
 };
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
@@ -30,6 +32,7 @@ function validate(raw: unknown): IndicatorSettings {
     rsi?: Record<string, unknown>;
     ema200?: Record<string, unknown>;
     levels?: Record<string, unknown>;
+    reversals?: Record<string, unknown>;
   };
   const s = r.levels?.sensitivity;
   return {
@@ -40,6 +43,7 @@ function validate(raw: unknown): IndicatorSettings {
       sensitivity: s === "low" || s === "high" ? s : "medium",
       maxPerSide: int(r.levels?.maxPerSide, LEVELS_PER_SIDE),
     },
+    reversals: { visible: bool(r.reversals?.visible, true), side: r.reversals?.side === "both" ? "both" : "up" },
   };
 }
 

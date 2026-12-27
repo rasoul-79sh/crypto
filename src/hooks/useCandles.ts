@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useStreamStatus } from "@/hooks/useStreamStatus";
 import { fetchJson } from "@/lib/fetch-json";
 import { isValidCandle } from "@/lib/candles";
 import { getToobitStream, type RawKlinePush } from "@/lib/toobit/stream";
@@ -27,6 +28,7 @@ export interface CandleState {
 
 /** History (1000) plus the candles that close while the page stays open. */
 const MAX_CLOSED = 1500;
+const POLL_OFFLINE_MS = 15_000;
 
 const initial: InternalState = {
   closed: [],
@@ -106,6 +108,16 @@ export function useCandles(
       });
     return () => controller.abort();
   }, [market, symbol, timeframe, reloadTick]);
+
+  // No live connection (some networks block it): keep the chart moving through our own server.
+  const offline = useStreamStatus() === "reconnecting";
+  useEffect(() => {
+    if (!offline) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") setReloadTick((t) => t + 1);
+    }, POLL_OFFLINE_MS);
+    return () => clearInterval(id);
+  }, [offline]);
 
   // Live updates.
   useEffect(() => {

@@ -5,6 +5,7 @@ import { msUntilNextClose } from "@/lib/candles";
 import { fetchJson } from "@/lib/fetch-json";
 import type { ScanItem, ScanResponse } from "@/lib/scan-types";
 import { TIMEFRAME_MS, type MarketType, type Timeframe } from "@/lib/types";
+import { onWake } from "@/lib/wake";
 
 const CHUNK = 20;
 const MAX_RETRIES = 6;
@@ -47,6 +48,21 @@ export function useScan(market: MarketType, timeframe: Timeframe, symbols: strin
   /** Which coins are in the list, whatever their order. */
   const members = [...symbols].sort().join(",");
   const round = useRef({ id: "", done: new Set<string>(), retries: 0 });
+
+  // Timers stop while a phone is locked or in another app: catch up when the page is back.
+  useEffect(() => {
+    let candle = Math.floor(Date.now() / TIMEFRAME_MS[timeframe]);
+    return onWake(() => {
+      const now = Math.floor(Date.now() / TIMEFRAME_MS[timeframe]);
+      if (now !== candle) {
+        candle = now;
+        setScanTick((t) => t + 1);
+      } else if (ranked.current.some((s) => !round.current.done.has(s))) {
+        round.current.retries = 0;
+        setRetryTick((t) => t + 1);
+      }
+    });
+  }, [timeframe]);
 
   // Schedule a rescan after each candle close.
   useEffect(() => {

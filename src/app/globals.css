@@ -33,6 +33,25 @@ body {
   backdrop-filter: blur(12px);
 }
 
+/* iPhone Safari keeps a blurred copy of everything behind such an element in memory. On phones,
+   and for the very tall 500-coin list everywhere, a plain background is used instead. */
+.glass-tall { background: rgba(12, 18, 33, 0.72); border: 1px solid rgba(148, 163, 184, 0.12); }
+@media (max-width: 767px), (pointer: coarse) {
+  .glass { backdrop-filter: none; }
+}
+
+/* Long list on phones: rows far from the screen are not laid out or painted. */
+@media (max-width: 767px) {
+  /* The page is very tall on phones: colour only the top instead of stretching the glow over all of it. */
+  .bg-grid { background-size: 100% 900px, 100% 900px, 32px 32px, 32px 32px; background-repeat: no-repeat, no-repeat, repeat, repeat; }
+  .coin-row { content-visibility: auto; contain-intrinsic-size: auto 132px; }
+  /* Safari zooms the whole page when a field with text under 16px is tapped. */
+  input, select, textarea { font-size: 16px !important; }
+}
+
+html { -webkit-text-size-adjust: 100%; }
+button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

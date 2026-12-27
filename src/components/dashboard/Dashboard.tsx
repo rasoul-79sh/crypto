@@ -8,14 +8,14 @@ import { useRsiReadings } from "@/hooks/useRsiReadings";
 import { useScan } from "@/hooks/useScan";
 import type { TrendDirection } from "@/lib/analysis/types";
 import { nextRsiSort, sortByRsi, type RsiSort } from "@/lib/rsi";
-import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
+import { TIMEFRAME_LABEL, type MarketsResponse, type MarketType, type Timeframe } from "@/lib/types";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
 import { useFavoriteKeys, favoriteKey } from "@/lib/favorites";
 import { CoinTable, type CoinRow } from "./CoinTable";
 import { StatCard } from "./StatCard";
 
-type Filter = "all" | "favorites" | TrendDirection;
+type Filter = "all" | "favorites" | "reversal" | TrendDirection;
 
 const NO_SYMBOLS: string[] = [];
 
@@ -24,7 +24,16 @@ const MARKET_TITLE: Record<MarketType, string> = {
   futures: "بازار فیوچرز (USDT-M)",
 };
 
-export function Dashboard({ market, initialTimeframe }: { market: MarketType; initialTimeframe: Timeframe }) {
+export function Dashboard({
+  market,
+  initialTimeframe,
+  initial = null,
+}: {
+  market: MarketType;
+  initialTimeframe: Timeframe;
+  /** First coins, rendered by the server. */
+  initial?: MarketsResponse | null;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const [timeframe, setTimeframe] = useState<Timeframe>(initialTimeframe);
@@ -33,8 +42,8 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
   const [rsiSort, setRsiSort] = useState<RsiSort>(null);
   const [visibleSymbols, setVisibleSymbols] = useState<string[]>(NO_SYMBOLS);
 
-  const { data, error, loading } = useMarkets(market);
-  const symbols = useMemo(() => data?.items.map((m) => m.symbol) ?? [], [data]);
+  const { data, partial, error, loading } = useMarkets(market, initial);
+  const symbols = useMemo(() => (partial ? NO_SYMBOLS : (data?.items.map((m) => m.symbol) ?? NO_SYMBOLS)), [data, partial]);
   // Fixed trend columns (1h / 4h / daily). The selected timeframe drives filters and stats;
   // 15m has no column, so it is only scanned while it is the selected one.
   const scan1h = useScan(market, "1h", symbols, timeframe === "1h");
@@ -87,6 +96,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
         return false;
       }
       if (filter === "favorites") return favKeys.has(favoriteKey(market, r.symbol));
+      if (filter === "reversal") return !!(r.scan?.ok && r.scan.reversal);
       if (filter !== "all") return r.scan?.ok && r.scan.direction === filter;
       return true;
     });
@@ -121,23 +131,23 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
   const scanning = scan.progress.total > 0 && scan.progress.done < scan.progress.total;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-widest text-sky-400">{market.toUpperCase()} · TOOBIT</p>
-          <h1 className="mt-1 text-2xl font-extrabold text-white sm:text-3xl">{MARKET_TITLE[market]}</h1>
-          <p className="mt-1 text-sm text-slate-400">
+          <h1 className="mt-1 text-xl font-extrabold text-white sm:text-3xl">{MARKET_TITLE[market]}</h1>
+          <p className="mt-1 text-xs leading-6 text-slate-400 sm:text-sm">
             ۵۰۰ ارز برتر قابل معامله براساس حجم ۲۴ ساعته · تحلیل روی کندل‌های بسته‌شده تایم‌فریم {TIMEFRAME_LABEL[timeframe]}
           </p>
         </div>
         <TimeframeSelector value={timeframe} onChange={changeTf} />
       </section>
 
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <StatCard
           label="ارزهای بررسی‌شده"
           value={stats.analysed}
-          total={data?.items.length}
+          total={partial ? undefined : data?.items.length}
           accent="sky"
           hint={scanning ? `در حال تحلیل… ${scan.progress.done}/${scan.progress.total}` : stats.failed ? `${stats.failed} مورد ناموفق` : "تحلیل کامل"}
           progress={scan.progress.total ? scan.progress.done / scan.progress.total : 0}
@@ -153,8 +163,8 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
         </div>
       )}
 
-      <section className="glass rounded-2xl">
-        <div className="flex flex-col gap-3 border-b border-white/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="glass-tall rounded-2xl">
+        <div className="flex flex-col gap-3 border-b border-white/5 p-3 sm:p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative w-full sm:max-w-sm">
             <svg viewBox="0 0 24 24" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="11" cy="11" r="7" />
@@ -167,10 +177,11 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
               className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-3 pr-9 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-500/50"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="-mx-3 flex items-center gap-1.5 overflow-x-auto px-3 text-xs whitespace-nowrap [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
             {(
               [
                 ["all", "همه"],
+                ["reversal", "کندل بازگشتی ▲"],
                 ["favorites", "★ علاقه‌مندی"],
                 ["up", "صعودی"],
                 ["down", "نزولی"],
@@ -180,20 +191,20 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
               <button
                 key={k}
                 onClick={() => setFilter(k)}
-                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                className={`shrink-0 rounded-lg px-3 py-2 font-semibold transition sm:py-1.5 ${
                   filter === k ? "bg-white/15 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                 }`}
               >
                 {label}
               </button>
             ))}
-            <span className="mx-1 h-5 w-px bg-white/10" />
+            <span className="mx-1 h-5 w-px shrink-0 bg-white/10" />
             <button
               type="button"
               onClick={() => setRsiSort(nextRsiSort(rsiSort))}
               aria-pressed={rsiSort !== null}
               title={`مرتب‌سازی همه ارزها بر اساس RSI تایم‌فریم ${TIMEFRAME_LABEL[timeframe]} (کلیک: کم به زیاد، زیاد به کم، خاموش)`}
-              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+              className={`shrink-0 rounded-lg px-3 py-2 font-semibold transition sm:py-1.5 ${
                 rsiSort ? "bg-sky-500/20 text-sky-200" : "text-slate-400 hover:bg-white/5 hover:text-white"
               }`}
             >
@@ -202,6 +213,14 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
           </div>
         </div>
 
+        {filter === "reversal" && (
+          <p className="border-b border-white/5 px-4 py-2.5 text-[11px] leading-5 text-slate-400">
+            ارزهایی که در ۳ کندل بسته‌شده آخر تایم‌فریم {TIMEFRAME_LABEL[timeframe]} کندل بازگشتی صعودی داده‌اند.
+          </p>
+        )}
+        {error && partial && (
+          <p className="border-b border-white/5 bg-rose-500/10 px-4 py-2.5 text-xs leading-5 text-rose-300">فهرست کامل دریافت نشد، دوباره تلاش می‌شود: {error}</p>
+        )}
         {error && !data ? (
           <div className="p-6">
             <ErrorState title="دریافت فهرست بازار ناموفق بود" message={error} onRetry={() => location.reload()} />
@@ -219,7 +238,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
               onRsiSort={setRsiSort}
               onVisibleSymbolsChange={setVisibleSymbols}
             />
-            {tableRows.length > 0 && (
+            {tableRows.length > 0 && !partial && (
               <p className="border-t border-white/5 p-4 text-center text-xs text-slate-500">
                 نمایش همه <span className="num text-slate-300">{tableRows.length}</span> ارز
                 {rsiSort && (
@@ -236,7 +255,7 @@ export function Dashboard({ market, initialTimeframe }: { market: MarketType; in
 
       {data && (
         <p className="text-center text-xs text-slate-500">
-          {data.totalTradable} بازار فعال USDT در Toobit یافت شد · نمایش {data.items.length} مورد برتر · بدون ثبت هیچ سفارشی
+          {data.totalTradable} بازار فعال USDT در Toobit یافت شد · نمایش {partial ? "۵۰۰" : data.items.length} مورد برتر · بدون ثبت هیچ سفارشی
         </p>
       )}
     </div>

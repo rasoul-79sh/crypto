@@ -87,7 +87,7 @@ function MarketSection({ market, favorites }: { market: MarketType; favorites: F
   );
 
   return (
-    <section className="glass rounded-2xl">
+    <section className="glass-tall rounded-2xl">
       <div className="flex items-center justify-between border-b border-white/5 p-4">
         <h2 className="flex items-center gap-2 font-bold text-white">
           <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${market === "spot" ? "bg-sky-500/15 text-sky-300" : "bg-violet-500/15 text-violet-300"}`}>

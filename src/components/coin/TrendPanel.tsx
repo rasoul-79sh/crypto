@@ -16,7 +16,7 @@ export function TrendPanel({ analysis, tickSize }: { analysis: AnalysisResult; t
   const line = t.trendLine;
   const recent = t.swings.filter((s) => s.label).slice(-6).reverse();
   return (
-    <div className="glass rounded-2xl p-5">
+    <div className="glass rounded-2xl p-4 sm:p-5">
       <div className="flex items-center justify-between">
         <h2 className="font-bold text-white">استراتژی ۱: تشخیص روند</h2>
         <TrendBadge direction={t.direction} />

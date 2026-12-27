@@ -73,7 +73,7 @@ export function AlertWatcher() {
 
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
+    <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
       {toasts.map(({ id, alert, price }) => (
         <div key={id} role="alert" className="glass card-alarm flex items-start gap-3 rounded-xl p-3 shadow-2xl shadow-black/50">
           <CoinAvatar base={alert.base} size={32} />

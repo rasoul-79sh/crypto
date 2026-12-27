@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CandleChart } from "@/components/chart/CandleChart";
 import { AlertButton } from "@/components/alerts/AlertButton";
@@ -17,6 +17,7 @@ import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
 import { analyzeCandles, type AnalysisResult } from "@/lib/analysis";
 import { ema, emaNext, rsi, rsiNext } from "@/lib/analysis/indicators";
+import { detectReversals } from "@/lib/analysis/reversals";
 import { buildHigher } from "@/lib/analysis/pivots";
 import { rsiDataProblem } from "@/lib/candles";
 import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
@@ -25,6 +26,7 @@ import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import { TIMEFRAME_LABEL, type MarketType, type Timeframe } from "@/lib/types";
 import { CandleCountdown } from "./CandleCountdown";
 import { LevelsPanel } from "./LevelsPanel";
+import { ReversalsPanel } from "./ReversalsPanel";
 import { TrendPanel } from "./TrendPanel";
 
 export function CoinView({
@@ -69,6 +71,22 @@ export function CoinView({
     }
   }, [closed, timeframe, higher.candles, sensitivity, maxPerSide]);
 
+  // Reversal candles. The chart marks the ones that turned the market or still may; the panel lists all.
+  const { visible: reversalsOn, side: reversalSide } = settings.reversals;
+  const allReversals = useMemo(() => detectReversals(closed), [closed]);
+  const reversals = useMemo(
+    () => (reversalSide === "both" ? allReversals : allReversals.filter((s) => s.direction === "up")),
+    [allReversals, reversalSide],
+  );
+  const [focus, setFocus] = useState<{ time: number } | null>(null);
+  // A candle picked in the panel is marked too, even if it failed.
+  const chartReversals = useMemo(
+    () => reversals.filter((s) => s.time === focus?.time || (reversalsOn && (s.status === "worked" || s.status === "pending"))),
+    [reversals, reversalsOn, focus],
+  );
+  const markedCount = reversals.filter((s) => s.status === "worked" || s.status === "pending").length;
+  const chartBox = useRef<HTMLDivElement>(null);
+
   // Indicators: the closed part is computed once per candle, a live tick only adds one step.
   const formingClose = candles.forming?.close ?? null;
   const closes = useMemo(() => closed.map((c) => c.close), [closed]);
@@ -86,6 +104,7 @@ export function CoinView({
 
   const changeTf = (tf: Timeframe) => {
     setTimeframe(tf);
+    setFocus(null);
     router.replace(`${pathname}?tf=${tf}`, { scroll: false });
   };
 
@@ -107,18 +126,18 @@ export function CoinView({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       <Link href={`/${market}?tf=${timeframe}`} className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
         → بازگشت به داشبورد {market === "spot" ? "اسپات" : "فیوچرز"}
       </Link>
 
       {/* Header */}
-      <section className="glass flex flex-col gap-5 rounded-2xl p-5 lg:flex-row lg:items-center lg:justify-between">
+      <section className="glass flex flex-col gap-4 rounded-2xl p-4 sm:gap-5 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-4">
           <CoinAvatar base={info?.base ?? symbol.slice(0, 3)} size={52} />
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-extrabold text-white">{info?.name ?? symbol}</h1>
+              <h1 className="text-xl font-extrabold text-white sm:text-2xl">{info?.name ?? symbol}</h1>
               <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${market === "spot" ? "bg-sky-500/15 text-sky-300" : "bg-violet-500/15 text-violet-300"}`}>
                 {market === "spot" ? "SPOT" : "FUTURES · USDT-M"}
               </span>
@@ -131,7 +150,7 @@ export function CoinView({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 sm:gap-x-8">
           <Metric label="قیمت لحظه‌ای" value={formatPrice(price, tick)} big />
           <Metric
             label="تغییر ۲۴ ساعته"
@@ -145,30 +164,35 @@ export function CoinView({
 
       {/* Toolbar */}
       <section className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
           <TimeframeSelector value={timeframe} onChange={changeTf} />
           {analysis.result && <TrendBadge direction={analysis.result.trend.direction} size="lg" />}
         </div>
         <CandleCountdown timeframe={timeframe} />
       </section>
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
+      <div className="grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* Chart */}
         <section className="glass overflow-hidden rounded-2xl">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-white/5 px-4 py-2.5 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-white/5 px-3 sm:gap-x-5 sm:px-4 py-2.5 text-[11px] text-slate-400">
             <span>تایم‌فریم: <b className="text-slate-200">{TIMEFRAME_LABEL[timeframe]}</b></span>
             <Legend color="bg-emerald-500" text="حمایت" box />
             <Legend color="bg-rose-500" text="مقاومت" box />
             <Legend color="bg-emerald-400" text="خط روند صعودی" />
             <Legend color="bg-rose-400" text="خط روند نزولی" />
             <Legend color="bg-amber-400" text="EMA 200" />
-            <span className="text-slate-500">کندل کم‌رنگ = در حال تشکیل · اسکرول برای زوم، کشیدن برای جابه‌جایی</span>
+            <Legend color="bg-sky-400" text="کندل بازگشتی صعودی" box />
+            <span className="text-slate-500">
+              کندل کم‌رنگ = در حال تشکیل · <span className="hidden pointer-fine:inline">اسکرول برای زوم، کشیدن برای جابه‌جایی</span>
+              <span className="pointer-fine:hidden">دو انگشت برای زوم، کشیدن افقی برای جابه‌جایی</span>
+            </span>
           </div>
           <IndicatorToolbar
             settings={settings}
             rsiText={Number.isFinite(rsiNow) ? rsiNow.toFixed(1) : "—"}
             emaText={Number.isFinite(emaNow) ? formatPrice(emaNow, tick) : "—"}
             levelsText={analysis.result ? String(analysis.result.levels.supports.length + analysis.result.levels.resistances.length) : "—"}
+            reversalsText={closed.length > 0 ? String(markedCount) : "—"}
           />
           {closed.length > 0 && (
             <DataNotes
@@ -183,7 +207,10 @@ export function CoinView({
               ]}
             />
           )}
-          <div className={`relative ${settings.rsi.visible ? "h-[720px]" : "h-[560px]"}`}>
+          <div
+            ref={chartBox}
+            className={`relative scroll-mt-20 ${settings.rsi.visible ? "h-[max(440px,72svh)] sm:h-[720px]" : "h-[max(360px,60svh)] sm:h-[560px]"}`}
+          >
             {candles.error ? (
               <div className="absolute inset-0 grid place-items-center p-6">
                 <ErrorState title="دریافت کندل‌ها ناموفق بود" message={candles.error} onRetry={candles.reload} />
@@ -200,6 +227,8 @@ export function CoinView({
                   rsi={settings.rsi.visible ? { values: rsiBase.values, live: rsiLive } : null}
                   rsiPeriod={rsiPeriod}
                   showZones={settings.levels.visible}
+                  reversals={chartReversals}
+                  focus={focus}
                 />
                 {candles.loading && closed.length === 0 && (
                   <div className="absolute inset-0 grid place-items-center text-sm text-slate-400">در حال دریافت کندل‌ها از Toobit…</div>
@@ -210,11 +239,20 @@ export function CoinView({
         </section>
 
         {/* Side panels */}
-        <aside className="space-y-5">
+        <aside className="min-w-0 space-y-4 sm:space-y-5">
           {analysis.error ? (
             <div className="glass rounded-2xl p-5 text-sm text-amber-300">{analysis.error}</div>
           ) : analysis.result ? (
             <>
+              <ReversalsPanel
+                signals={reversals}
+                side={reversalSide}
+                tickSize={tick}
+                onSelect={(s) => {
+                  setFocus({ time: s.time });
+                  chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+              />
               <TrendPanel analysis={analysis.result} tickSize={tick} />
               <LevelsPanel analysis={analysis.result} tickSize={tick} price={price} />
             </>
@@ -231,7 +269,7 @@ function Metric({ label, value, cls = "text-white", big }: { label: string; valu
   return (
     <div>
       <p className="text-[11px] text-slate-500">{label}</p>
-      <p className={`num font-bold ${big ? "text-2xl" : "text-lg"} ${cls}`}>{value}</p>
+      <p className={`num font-bold ${big ? "text-xl sm:text-2xl" : "text-base sm:text-lg"} ${cls}`}>{value}</p>
     </div>
   );
 }

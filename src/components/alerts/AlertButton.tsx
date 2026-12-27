@@ -65,7 +65,7 @@ export function AlertButton({ coin, size = "sm" }: { coin: CoinRef; size?: "sm" 
         title={active ? `${active} هشدار فعال` : "هشدار قیمت"}
         aria-label="هشدار قیمت"
         className={`relative grid place-items-center rounded-lg transition ${
-          size === "lg" ? "h-10 w-10 border border-white/10" : "h-7 w-7"
+          size === "lg" ? "h-10 w-10 border border-white/10" : "h-9 w-9 md:h-7 md:w-7"
         } ${active ? `${top ? STAGE_STYLE[top].text : "text-amber-300"} hover:bg-white/5` : "text-slate-500 hover:bg-white/5 hover:text-white"}`}
       >
         <BellIcon className={size === "lg" ? "h-5 w-5" : "h-4 w-4"} filled={active > 0} />
@@ -112,10 +112,10 @@ function AlertDialog({ coin, onClose }: { coin: CoinRef; onClose: () => void }) 
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 grid place-items-end bg-black/70 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:place-items-center sm:p-4" onMouseDown={onClose}>
       <div
         dir="rtl"
-        className="glass max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5 text-right shadow-2xl"
+        className="max-h-[85dvh] w-full border border-white/10 bg-[#0c1221] max-w-lg overflow-y-auto rounded-2xl p-5 text-right shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

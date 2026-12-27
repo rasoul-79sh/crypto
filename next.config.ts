@@ -14,7 +14,10 @@ const extraDevOrigins = (process.env.DEV_ALLOWED_ORIGINS ?? "")
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  allowedDevOrigins: ["192.168.*.*", "10.*.*.*", "172.*.*.*", ...extraDevOrigins],
+  allowedDevOrigins: ["192.168.*.*", "10.*.*.*", "172.*.*.*", "*.local", ...extraDevOrigins],
+  // `npm run dev` only: this debugging aid makes the page wait for a dev WebSocket before it
+  // starts. If a phone cannot open that socket, the page stays an empty skeleton.
+  experimental: { reactDebugChannel: false },
   turbopack: {
     rules: {
       "*.css": {

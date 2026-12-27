@@ -18,15 +18,23 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
+import { PATTERN_SHORT, type ReversalSignal } from "@/lib/analysis/reversals";
 import type { AnalysisResult, PriceZone } from "@/lib/analysis/types";
 import { priceDecimals } from "@/lib/format";
 import type { Candle } from "@/lib/types";
+import { HighlightsPrimitive } from "./HighlightsPrimitive";
 import { ZonesPrimitive, type ChartZone } from "./ZonesPrimitive";
 
 const UP = "#10b981";
 const DOWN = "#f43f5e";
 const UP_FORMING = "rgba(16, 185, 129, 0.45)";
 const DOWN_FORMING = "rgba(244, 63, 94, 0.45)";
+
+/** Reversal candles have their own colours, apart from the green / red of the candles. */
+const REVERSAL_COLOR = { up: "#38bdf8", down: "#e879f9", pending: "#fbbf24", failed: "#94a3b8" };
+const reversalColor = (r: ReversalSignal) =>
+  r.status === "worked" ? REVERSAL_COLOR[r.direction] : r.status === "pending" ? REVERSAL_COLOR.pending : REVERSAL_COLOR.failed;
+const NO_REVERSALS: ReversalSignal[] = [];
 
 /** Shift UTC timestamps so the time axis shows the viewer's local time. */
 const tzOffsetSec = () => -new Date().getTimezoneOffset() * 60;
@@ -77,15 +85,20 @@ export interface CandleChartProps {
   rsi: IndicatorLine | null;
   rsiPeriod: number;
   showZones: boolean;
+  /** Reversal candles to mark; empty = none. */
+  reversals?: ReversalSignal[];
+  /** Scrolls to this candle (open time) whenever the object changes. */
+  focus?: { time: number } | null;
 }
 
-export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones }: CandleChartProps) {
+export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones, reversals = NO_REVERSALS, focus = null }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const trendRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const zonesRef = useRef<ZonesPrimitive | null>(null);
+  const highlightsRef = useRef<HighlightsPrimitive | null>(null);
   const loadedKeyRef = useRef<string>("");
   const lastClosedRef = useRef<Candle[]>([]);
   const emaRef = useRef<ISeriesApi<"Line"> | null>(null);
@@ -116,7 +129,8 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
         secondsVisible: false,
         rightOffset: 8,
       },
-      handleScroll: true, // drag / wheel to pan
+      // Drag / wheel to pan. A vertical swipe scrolls the page, otherwise a phone gets stuck on the chart.
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: true, // wheel / pinch to zoom
     });
 
@@ -140,12 +154,15 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
 
     const zones = new ZonesPrimitive();
     candles.attachPrimitive(zones);
+    const highlights = new HighlightsPrimitive();
+    candles.attachPrimitive(highlights);
     const markers = createSeriesMarkers(candles, []);
 
     chartRef.current = chart;
     candleRef.current = candles;
     trendRef.current = trend;
     zonesRef.current = zones;
+    highlightsRef.current = highlights;
     markersRef.current = markers;
 
     return () => {
@@ -154,6 +171,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       candleRef.current = null;
       trendRef.current = null;
       zonesRef.current = null;
+      highlightsRef.current = null;
       markersRef.current = null;
       emaRef.current = null;
       rsiRef.current = null;
@@ -195,9 +213,12 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       if (forming) data.push(toCandle(forming, true));
       cs.setData(data);
       if (loadedKeyRef.current !== resetKey) {
+        // Fewer candles on a narrow screen, so each one stays readable.
+        const width = containerRef.current?.clientWidth ?? 1000;
+        const count = Math.min(150, Math.max(55, Math.round(width / 6)));
         chartRef.current?.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, data.length - 150),
-          to: data.length + 8,
+          from: Math.max(0, data.length - count),
+          to: data.length + (width < 640 ? 4 : 8),
         });
       }
       loadedKeyRef.current = resetKey;
@@ -339,8 +360,39 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
         size: 0.6,
         text: s.label!,
       }));
-    markers.setMarkers(swingMarkers);
-  }, [analysis, showZones]);
+    const reversalMarkers: SeriesMarker<Time>[] = reversals.map((r) => ({
+      time: toChartTime(r.time),
+      position: r.direction === "up" ? "belowBar" : "aboveBar",
+      color: reversalColor(r),
+      shape: r.direction === "up" ? "arrowUp" : "arrowDown",
+      size: 1.2,
+      text: PATTERN_SHORT[r.pattern],
+    }));
+    markers.setMarkers([...swingMarkers, ...reversalMarkers].sort((a, b) => (a.time as number) - (b.time as number)));
+  }, [analysis, showZones, reversals]);
+
+  // Frames around the reversal candles.
+  useEffect(() => {
+    highlightsRef.current?.setItems(
+      reversals.map((r) => ({
+        from: toChartTime(r.startTime),
+        to: toChartTime(r.time),
+        low: r.low,
+        high: r.high,
+        color: reversalColor(r),
+      })),
+    );
+  }, [reversals]);
+
+  // Bring a chosen candle to the middle of the chart, keeping the zoom.
+  useEffect(() => {
+    const ts = chartRef.current?.timeScale();
+    const range = ts?.getVisibleLogicalRange();
+    const index = focus ? lastClosedRef.current.findIndex((c) => c.time === focus.time) : -1;
+    if (!ts || !range || index < 0) return;
+    const half = (range.to - range.from) / 2;
+    ts.setVisibleLogicalRange({ from: index - half, to: index + half });
+  }, [focus]);
 
   return <div ref={containerRef} className="h-full w-full" dir="ltr" />;
 }

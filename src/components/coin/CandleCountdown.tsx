@@ -24,7 +24,8 @@ export function CandleCountdown({ timeframe }: { timeframe: Timeframe }) {
   }, [timeframe]);
   return (
     <span className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
-      بسته‌شدن کندل و به‌روزرسانی تحلیل: <span className="num font-semibold text-slate-200">{left === null ? "--:--" : fmt(left)}</span>
+      <span className="hidden sm:inline">بسته‌شدن کندل و به‌روزرسانی تحلیل:</span>
+      <span className="sm:hidden">بسته‌شدن کندل:</span> <span className="num font-semibold text-slate-200">{left === null ? "--:--" : fmt(left)}</span>
     </span>
   );
 }

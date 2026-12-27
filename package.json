@@ -10,6 +10,13 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "browserslist": [
+    "chrome 111",
+    "edge 111",
+    "firefox 111",
+    "safari 15.4",
+    "ios_saf 15.4"
+  ],
   "dependencies": {
     "lightweight-charts": "^5.4.0",
     "next": "16.5.3",

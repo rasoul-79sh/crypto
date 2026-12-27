@@ -16,19 +16,21 @@ export function IndicatorToolbar({
   rsiText,
   emaText,
   levelsText,
+  reversalsText,
 }: {
   settings: IndicatorSettings;
   rsiText: string;
   emaText: string;
   levelsText: string;
+  reversalsText: string;
 }) {
-  const [open, setOpen] = useState<"rsi" | "levels" | null>(null);
-  const toggleOpen = (id: "rsi" | "levels") => setOpen((o) => (o === id ? null : id));
+  const [open, setOpen] = useState<"rsi" | "levels" | "reversals" | null>(null);
+  const toggleOpen = (id: "rsi" | "levels" | "reversals") => setOpen((o) => (o === id ? null : id));
 
   return (
-    <div className="border-b border-white/5 px-4 py-2.5 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="ml-1 text-[11px] text-slate-500">اندیکاتورها:</span>
+    <div className="border-b border-white/5 px-3 py-2.5 text-xs sm:px-4">
+      <div className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 whitespace-nowrap [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+        <span className="ml-1 hidden text-[11px] text-slate-500 sm:inline">اندیکاتورها:</span>
         <Chip
           name={`RSI ${settings.rsi.period}`}
           value={rsiText}
@@ -54,6 +56,15 @@ export function IndicatorToolbar({
           settingsOpen={open === "levels"}
           onSettings={() => toggleOpen("levels")}
         />
+        <Chip
+          name="کندل بازگشتی"
+          value={reversalsText}
+          dot="bg-sky-400"
+          on={settings.reversals.visible}
+          onToggle={() => updateIndicator("reversals", { visible: !settings.reversals.visible })}
+          settingsOpen={open === "reversals"}
+          onSettings={() => toggleOpen("reversals")}
+        />
       </div>
 
       {open === "rsi" && (
@@ -77,11 +88,33 @@ export function IndicatorToolbar({
         </div>
       )}
 
+      {open === "reversals" && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-slate-300">
+          <span>نمایش:</span>
+          <div className="inline-flex rounded-lg border border-white/10 p-0.5">
+            {([["up", "فقط صعودی"], ["both", "صعودی و نزولی"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={settings.reversals.side === id}
+                onClick={() => updateIndicator("reversals", { side: id })}
+                className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+                  settings.reversals.side === id ? "bg-white/15 text-white" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] leading-5 text-slate-500">آبی = صعودی · صورتی = نزولی · زرد = هنوز تأیید نشده. الگوهای ناموفق روی نمودار نمی‌آیند و در پنل کناری فهرست می‌شوند.</span>
+        </div>
+      )}
+
       {open === "levels" && (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-white/10 bg-black/20 p-3 text-slate-300">
           <div className="flex flex-wrap items-center gap-2">
             <span>حساسیت:</span>
-            <div className="inline-flex rounded-lg border border-white/10 p-0.5">
+            <div className="flex flex-wrap rounded-lg border border-white/10 p-0.5">
               {SENSITIVITIES.map(([id, label]) => (
                 <button
                   key={id}
@@ -129,13 +162,13 @@ function Chip({
   onSettings?: () => void;
 }) {
   return (
-    <span className={`inline-flex items-center rounded-lg border transition ${on ? "border-white/15 bg-white/10" : "border-white/10 bg-transparent"}`}>
+    <span className={`inline-flex shrink-0 items-center rounded-lg border transition ${on ? "border-white/15 bg-white/10" : "border-white/10 bg-transparent"}`}>
       <button
         type="button"
         onClick={onToggle}
         aria-pressed={on}
         title={on ? `مخفی کردن ${name}` : `نمایش ${name}`}
-        className={`flex items-center gap-2 px-2.5 py-1.5 font-semibold ${on ? "text-white" : "text-slate-500 hover:text-slate-300"}`}
+        className={`flex items-center gap-2 px-2.5 py-2 font-semibold sm:py-1.5 ${on ? "text-white" : "text-slate-500 hover:text-slate-300"}`}
       >
         <span className={`h-2 w-2 rounded-full ${dot} ${on ? "" : "opacity-30"}`} />
         <span dir="ltr">{name}</span>
@@ -148,7 +181,7 @@ function Chip({
           aria-expanded={settingsOpen}
           aria-label={`تنظیمات ${name}`}
           title={`تنظیمات ${name}`}
-          className={`border-r border-white/10 px-2 py-1.5 ${settingsOpen ? "text-white" : "text-slate-500 hover:text-white"}`}
+          className={`border-r border-white/10 px-3 py-2 sm:px-2 sm:py-1.5 ${settingsOpen ? "text-white" : "text-slate-500 hover:text-white"}`}
         >
           ⚙
         </button>
@@ -191,7 +224,7 @@ function NumberField({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
-        className="num w-16 rounded-lg border border-white/10 bg-black/30 px-2 py-1 text-center text-white outline-none focus:border-sky-500/50"
+        className="num w-16 rounded-lg text-base sm:text-xs border border-white/10 bg-black/30 px-2 py-1 text-center text-white outline-none focus:border-sky-500/50"
       />
       <span className="text-[11px] text-slate-500">
         ({min} تا {max})

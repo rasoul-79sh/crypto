@@ -1,5 +1,7 @@
 "use client";
 
+import { onWake } from "@/lib/wake";
+
 /**
  * Browser-side WebSocket client for Toobit's PUBLIC market stream.
  * No credentials are involved: the public stream needs none.
@@ -56,6 +58,7 @@ interface Sub {
 
 const PING_INTERVAL = 20_000;
 const SILENCE_TIMEOUT = 60_000;
+const CONNECT_TIMEOUT = 10_000;
 const SUB_CHUNK = 20;
 
 class ToobitStream {
@@ -176,8 +179,13 @@ class ToobitStream {
       return;
     }
     this.ws = ws;
+    // A blocked address can hang for minutes without an error.
+    const giveUp = setTimeout(() => {
+      if (ws.readyState === WebSocket.CONNECTING) ws.close();
+    }, CONNECT_TIMEOUT);
 
     ws.onopen = () => {
+      clearTimeout(giveUp);
       this.attempts = 0;
       this.lastMessageAt = Date.now();
       this.setStatus("open");
@@ -201,6 +209,7 @@ class ToobitStream {
     };
 
     ws.onclose = () => {
+      clearTimeout(giveUp);
       this.stopPing();
       if (this.ws === ws) this.ws = null;
       if (this.subs.size > 0) this.scheduleReconnect();
@@ -256,6 +265,27 @@ class ToobitStream {
     }, delay);
   }
 
+  /**
+   * Called when the page comes back to the screen or the network returns. Phones cut the
+   * connection in the background without telling the page, so do not wait for the timeout.
+   */
+  wake() {
+    if (this.subs.size === 0) return;
+    if (this.ws?.readyState === WebSocket.OPEN && Date.now() - this.lastMessageAt < PING_INTERVAL + 5_000) return;
+    if (this.ws?.readyState === WebSocket.CONNECTING) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.stopPing();
+    const old = this.ws;
+    this.ws = null;
+    if (old) {
+      old.onopen = old.onmessage = old.onclose = old.onerror = null;
+      old.close();
+    }
+    this.attempts = 1; // reported as "reconnecting", so charts reload the candles they missed
+    this.connect();
+  }
+
   private close() {
     this.stopPing();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -271,6 +301,10 @@ class ToobitStream {
 let instance: ToobitStream | null = null;
 
 export function getToobitStream(): ToobitStream {
-  if (!instance) instance = new ToobitStream();
+  if (!instance) {
+    const stream = new ToobitStream();
+    instance = stream;
+    onWake(() => stream.wake());
+  }
   return instance;
 }

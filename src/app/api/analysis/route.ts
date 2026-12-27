@@ -3,6 +3,7 @@ import { analyzeCandles } from "@/lib/analysis";
 import { errorMessage, errorResponse, jsonError } from "@/lib/api-response";
 import type { ScanItem, ScanResponse, ScanRsi } from "@/lib/scan-types";
 import { rsi } from "@/lib/analysis/indicators";
+import { freshBullish } from "@/lib/analysis/reversals";
 import { TtlCache } from "@/lib/cache";
 import { msUntilNextClose, rsiDataProblem } from "@/lib/candles";
 import { TABLE_RSI_PERIOD } from "@/lib/rsi";
@@ -54,6 +55,7 @@ async function scanSymbol(info: MarketSummary, tf: Timeframe, priority: "normal"
           basedOnCandleTime: a.basedOnCandleTime,
           nearestSupport: a.levels.supports[0] ?? null,
           nearestResistance: a.levels.resistances[0] ?? null,
+          reversal: freshBullish(closed),
           rsi: rsiState,
         },
       };

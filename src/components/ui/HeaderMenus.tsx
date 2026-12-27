@@ -26,12 +26,13 @@ export function FavoritesMenu() {
   return (
     <Link
       href="/favorites"
-      className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition ${
+      aria-label="علاقه‌مندی‌ها"
+      className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-sm sm:px-3 font-semibold transition ${
         active ? "border-amber-400/40 bg-amber-400/10 text-amber-200" : "border-white/10 bg-white/[0.03] text-slate-300 hover:text-white"
       }`}
     >
       <StarIcon className="h-4 w-4 text-amber-300" filled={favorites.length > 0} />
-      <span className="hidden sm:inline">علاقه‌مندی‌ها</span>
+      <span className="hidden md:inline">علاقه‌مندی‌ها</span>
       {favorites.length > 0 && <span className="num rounded-md bg-white/10 px-1.5 text-[11px]">{favorites.length}</span>}
     </Link>
   );
@@ -53,13 +54,14 @@ export function AlertsMenu() {
   return (
     <Link
       href="/alerts"
-      className={`relative flex h-9 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition ${
+      className={`relative flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-sm sm:px-3 font-semibold transition ${
         active ? "border-amber-400/40 bg-amber-400/10 text-amber-200" : "border-white/10 bg-white/[0.03] text-slate-300 hover:text-white"
       }`}
       title="هشدارهای قیمت من"
+      aria-label="هشدارهای قیمت من"
     >
       <BellIcon className={`h-4 w-4 ${top ? STAGE_STYLE[top].text : ""}`} filled={open.length > 0} />
-      <span className="hidden sm:inline">هشدارها</span>
+      <span className="hidden md:inline">هشدارها</span>
       {open.length > 0 && (
         <span
           className={`num grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold ${

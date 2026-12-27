@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { memo, useEffect, useRef, useState } from "react";
+import { FRESH_CANDLES, PATTERN_LABEL, type ReversalPattern } from "@/lib/analysis/reversals";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import type { ScanItem } from "@/lib/scan-types";
 import { nextRsiSort, TABLE_RSI_PERIOD, type RsiReading, type RsiSort } from "@/lib/rsi";
@@ -56,9 +57,10 @@ export function CoinTable({
     return <p className="p-10 text-center text-sm text-slate-500">ارزی با این مشخصات پیدا نشد.</p>;
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[1080px] text-sm">
-        <thead>
+    <div className="md:overflow-x-auto">
+      {/* Below `md` the same rows are laid out as cards (see Row). */}
+      <table className="block w-full text-sm md:table md:min-w-[1080px]">
+        <thead className="hidden md:table-header-group">
           <tr className="text-right text-xs text-slate-500">
             <th className="px-4 py-3 font-medium">#</th>
             <th className="px-4 py-3 font-medium">ارز</th>
@@ -82,7 +84,7 @@ export function CoinTable({
             <th className="px-4 py-3" />
           </tr>
         </thead>
-        <tbody ref={tbodyRef}>
+        <tbody ref={tbodyRef} className="block md:table-row-group">
           {rows.map((r) => (
             <Row
               key={r.symbol}
@@ -92,6 +94,7 @@ export function CoinTable({
               rsiValue={rsi[r.symbol] ? (rsi[r.symbol]!.value?.toFixed(1) ?? null) : undefined}
               rsiUpdating={rsi[r.symbol]?.updating ?? false}
               rsiNote={rsi[r.symbol]?.note ?? null}
+              reversal={r.scan?.ok ? (r.scan.reversal?.pattern ?? null) : null}
               isFavorite={favKeys.has(favoriteKey(market, r.symbol))}
             />
           ))}
@@ -108,6 +111,7 @@ const Row = memo(function Row({
   rsiValue,
   rsiUpdating,
   rsiNote,
+  reversal,
   isFavorite,
 }: {
   row: CoinRow;
@@ -117,13 +121,15 @@ const Row = memo(function Row({
   rsiValue: string | null | undefined;
   rsiUpdating: boolean;
   rsiNote: string | null;
+  /** Bullish reversal candle in the last few closed candles of `timeframe`. */
+  reversal: ReversalPattern | null;
   isFavorite: boolean;
 }) {
   const href = `/${market}/${encodeURIComponent(row.symbol)}?tf=${timeframe}`;
   const flash = usePriceFlash(row.livePrice);
   return (
-    <tr data-symbol={row.symbol} className="group border-t border-white/[0.04] transition hover:bg-white/[0.03]">
-      <td className="px-2 py-3 pr-3">
+    <tr data-symbol={row.symbol} className="coin-row group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-t border-white/[0.06] px-3 py-3 transition hover:bg-white/[0.03] md:table-row">
+      <td className="col-start-1 row-start-1 md:px-2 md:py-3 md:pr-3">
         <span className="flex items-center gap-1.5">
           <button
             type="button"
@@ -131,45 +137,69 @@ const Row = memo(function Row({
             title={isFavorite ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"}
             aria-label={isFavorite ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"}
             aria-pressed={isFavorite}
-            className={`grid h-7 w-7 place-items-center rounded-lg transition hover:bg-white/5 ${
+            className={`grid h-9 w-9 place-items-center rounded-lg transition hover:bg-white/5 md:h-7 md:w-7 ${
               isFavorite ? "text-amber-300" : "text-slate-600 hover:text-amber-200"
             }`}
           >
             <StarIcon className="h-4 w-4" filled={isFavorite} />
           </button>
-          <span className="num text-xs text-slate-500">{row.rank}</span>
+          <span className="num hidden text-xs text-slate-500 md:inline">{row.rank}</span>
         </span>
       </td>
-      <td className="px-4 py-3">
-        <Link href={href} className="flex items-center gap-3">
+      <td className="col-start-2 row-start-1 min-w-0 md:px-4 md:py-3">
+        <Link href={href} className="flex min-w-0 items-center gap-2.5 md:gap-3">
           <CoinAvatar base={row.base} />
-          <span>
-            <span className="block font-bold text-white">{row.base}</span>
-            <span className="block text-[11px] text-slate-500" dir="ltr">
+          <span className="min-w-0">
+            <span className="block truncate font-bold text-white">{row.base}</span>
+            <span className="block truncate text-right text-[11px] text-slate-500" dir="ltr">
               {row.symbol}
             </span>
+            {reversal && (
+              <span
+                className="mt-1 inline-block rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap text-sky-300"
+                title={`در ${FRESH_CANDLES} کندل بسته‌شده آخر تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}`}
+              >
+                ▲ {PATTERN_LABEL[reversal].up}
+              </span>
+            )}
           </span>
         </Link>
       </td>
-      <td className="px-4 py-3">
-        <span className={`num rounded px-1.5 py-0.5 font-semibold text-slate-100 ${flash}`}>
+      <td className="col-start-3 row-start-1 text-left md:px-4 md:py-3 md:text-right">
+        <span className={`num rounded px-1.5 py-0.5 text-base font-semibold text-slate-100 md:text-sm ${flash}`}>
           {formatPrice(row.livePrice, row.tickSize)}
         </span>
         {row.isLive && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" title="زنده" />}
+        <span className={`num mt-0.5 block px-1.5 text-xs font-semibold md:hidden ${row.liveChange >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+          {formatPercent(row.liveChange)}
+        </span>
       </td>
-      <td className={`num px-4 py-3 font-semibold ${row.liveChange >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+      <td className={`num hidden px-4 py-3 font-semibold md:table-cell ${row.liveChange >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
         {formatPercent(row.liveChange)}
       </td>
-      <td className="num px-4 py-3 text-slate-300">{formatCompact(row.liveQuoteVolume)}</td>
-      <td className="px-4 py-3">
+      <td className="num hidden px-4 py-3 text-slate-300 md:table-cell">{formatCompact(row.liveQuoteVolume)}</td>
+      <td className="col-span-2 col-start-1 row-start-2 mt-2 flex items-center gap-3 text-[11px] text-slate-500 md:table-cell md:px-4 md:py-3 md:text-sm">
+        <span className="flex items-center gap-1.5 md:hidden">RSI</span>
         <RsiCell value={rsiValue} updating={rsiUpdating} note={rsiNote} />
+        <span className="md:hidden">
+          حجم <span className="num text-slate-300">{formatCompact(row.liveQuoteVolume)}</span>
+        </span>
+      </td>
+      {/* Phones: the three trends share one line. */}
+      <td className="col-span-3 col-start-1 row-start-3 mt-2.5 grid grid-cols-3 gap-1.5 md:hidden">
+        {TREND_COLUMNS.map((tf) => (
+          <span key={tf} className="flex min-w-0 flex-col items-center gap-1 rounded-lg bg-white/[0.03] px-1 py-1.5">
+            <span className="text-[10px] text-slate-500">{TREND_COLUMN_LABEL[tf]}</span>
+            <TrendCell item={row.trends[tf]} />
+          </span>
+        ))}
       </td>
       {TREND_COLUMNS.map((tf) => (
-        <td key={tf} className="px-4 py-3">
+        <td key={tf} className="hidden px-4 py-3 md:table-cell">
           <TrendCell item={row.trends[tf]} />
         </td>
       ))}
-      <td className="px-4 py-3 text-left">
+      <td className="col-start-3 row-start-2 mt-2 text-left md:px-4 md:py-3">
         <span className="inline-flex items-center gap-1.5">
           <AlertButton coin={{ market, symbol: row.symbol, base: row.base, price: row.livePrice, tickSize: row.tickSize }} />
           <Link
@@ -255,7 +285,7 @@ function RsiTitle({ timeframe }: { timeframe: Timeframe }) {
 }
 
 function RsiCell({ value, updating, note }: { value: string | null | undefined; updating: boolean; note: string | null }) {
-  if (value === undefined) return <span className="inline-block h-5 w-10 animate-pulse rounded bg-white/5" />;
+  if (value === undefined) return <span className="inline-block h-5 w-10 rounded bg-white/5" />;
   if (value === null) {
     return (
       <span className="text-slate-600" title={note ?? undefined}>
@@ -274,7 +304,7 @@ function RsiCell({ value, updating, note }: { value: string | null | undefined; 
 }
 
 function TrendCell({ item }: { item: ScanItem | undefined }) {
-  if (!item) return <span className="inline-block h-5 w-16 animate-pulse rounded-full bg-white/5" />;
+  if (!item) return <span className="inline-block h-5 w-16 rounded-full bg-white/5" />;
   if (!item.ok) {
     return (
       <span className="text-xs text-rose-400" title={item.error}>
@@ -283,7 +313,7 @@ function TrendCell({ item }: { item: ScanItem | undefined }) {
     );
   }
   return (
-    <span className="flex items-center gap-2" title={item.reason}>
+    <span className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 md:flex-nowrap md:justify-start" title={item.reason}>
       <TrendBadge direction={item.direction} />
       {item.direction !== "neutral" && <span className="num text-[11px] text-slate-500">{Math.round(item.strength * 100)}%</span>}
     </span>

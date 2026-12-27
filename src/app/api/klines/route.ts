@@ -18,7 +18,11 @@ export async function GET(req: NextRequest) {
     // The symbol must belong to THIS market's list — prevents spot/futures mix-ups.
     const info = await findMarket(market, symbol);
     if (!info) return jsonError(`نماد ${symbol} در فهرست ۵۰۰ ارز برتر بازار ${market} نیست.`, 404, "NOT_LISTED");
-    const data = await getKlines(market, symbol, tf, { limit: CHART_KLINE_LIMIT, multiplier: info.contractMultiplier });
+    const data = await getKlines(market, symbol, tf, {
+      limit: CHART_KLINE_LIMIT,
+      multiplier: info.contractMultiplier,
+      maxAgeMs: 10_000, // phones without a live connection ask again every 15 s
+    });
     if (data.closed.length === 0) return jsonError("Toobit هیچ کندلی برای این نماد برنگرداند.", 404, "NO_DATA");
     return Response.json(data, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
