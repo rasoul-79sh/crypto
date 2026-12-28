@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import type { AnalysisResult, PriceZone } from "@/lib/analysis/types";
 import { formatPrice } from "@/lib/format";
 
-export function LevelsPanel({ analysis, tickSize, price }: { analysis: AnalysisResult; tickSize: number; price: number }) {
+export function LevelsPanel({ analysis, tickSize, price, title = "استراتژی ۲: حمایت و مقاومت" }: { analysis: AnalysisResult; tickSize: number; price: number; title?: string }) {
   const { supports, resistances } = analysis.levels;
   return (
     <div className="glass rounded-2xl p-4 sm:p-5">
-      <h2 className="font-bold text-white">استراتژی ۲: حمایت و مقاومت</h2>
+      <h2 className="font-bold text-white">{title}</h2>
       <p className="mt-1 text-[11px] text-slate-500">امتیاز ۰ تا ۱۰۰ از هفت معیار؛ برای دیدن جزئیات روی هر سطح بزنید.</p>
 
       <h3 className="mt-4 mb-2 text-xs font-semibold text-rose-300">نواحی مقاومت</h3>

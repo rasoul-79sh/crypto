@@ -47,7 +47,9 @@ export class PlanPrimitive implements ISeriesPrimitive<Time> {
   /** Stop and target must be visible without scrolling the price scale. */
   autoscaleInfo() {
     if (this.boxes.length === 0) return null;
-    return { priceRange: { minValue: Math.min(...this.boxes.map((b) => b.stop)), maxValue: Math.max(...this.boxes.map((b) => b.target)) } };
+    // A short has its target below and its stop above, so both count on both sides.
+    const edges = this.boxes.flatMap((b) => [b.stop, b.target]);
+    return { priceRange: { minValue: Math.min(...edges), maxValue: Math.max(...edges) } };
   }
 
   private build(): IPrimitivePaneRenderer | null {

@@ -11,14 +11,14 @@ const LABEL_FA: Record<string, string> = {
   EL: "کف برابر",
 };
 
-export function TrendPanel({ analysis, tickSize }: { analysis: AnalysisResult; tickSize: number }) {
+export function TrendPanel({ analysis, tickSize, title = "استراتژی ۱: تشخیص روند" }: { analysis: AnalysisResult; tickSize: number; title?: string }) {
   const t = analysis.trend;
   const line = t.trendLine;
   const recent = t.swings.filter((s) => s.label).slice(-6).reverse();
   return (
     <div className="glass rounded-2xl p-4 sm:p-5">
       <div className="flex items-center justify-between">
-        <h2 className="font-bold text-white">استراتژی ۱: تشخیص روند</h2>
+        <h2 className="font-bold text-white">{title}</h2>
         <TrendBadge direction={t.direction} />
       </div>
       <p className="mt-3 text-sm leading-7 text-slate-300">{t.reason}</p>

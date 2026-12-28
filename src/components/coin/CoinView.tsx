@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CandleChart, type ChartPlan } from "@/components/chart/CandleChart";
+import { FuturesPanel } from "@/components/futures/FuturesPanel";
 import { PositionsPanel } from "@/components/signal/PositionsPanel";
 import { SignalPanel } from "@/components/signal/SignalPanel";
 import { AlertButton } from "@/components/alerts/AlertButton";
@@ -14,6 +15,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { TimeframeSelector } from "@/components/ui/TimeframeSelector";
 import { TrendBadge } from "@/components/ui/TrendBadge";
 import { useCandles } from "@/hooks/useCandles";
+import { useFuturesSignals } from "@/hooks/useFuturesSignals";
 import { useHigherCandles } from "@/hooks/useHigherCandles";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { useMarkets } from "@/hooks/useMarkets";
@@ -25,6 +27,8 @@ import { buildHigher } from "@/lib/analysis/pivots";
 import { rsiDataProblem } from "@/lib/candles";
 import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
 import { IndicatorToolbar } from "@/components/chart/IndicatorToolbar";
+import { useFuturesSettings } from "@/lib/futures/settings";
+import { verdictOf } from "@/lib/futures/view";
 import { usePositions } from "@/lib/my-positions";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import { TIMEFRAME_LABEL, TIMEFRAME_MS, type MarketType, type Timeframe } from "@/lib/types";
@@ -32,6 +36,8 @@ import { CandleCountdown } from "./CandleCountdown";
 import { LevelsPanel } from "./LevelsPanel";
 import { ReversalsPanel } from "./ReversalsPanel";
 import { TrendPanel } from "./TrendPanel";
+
+const NO_SYMBOLS: string[] = [];
 
 export function CoinView({
   market,
@@ -96,6 +102,12 @@ export function CoinView({
   const { signal, error: signalError } = useSpotSignal(isSpot && info ? symbol : null, timeframe);
   const allPositions = usePositions();
   const positions = useMemo(() => (isSpot ? allPositions.filter((p) => p.symbol === symbol) : []), [allPositions, isSpot, symbol]);
+  // Futures: the strategy the user picked. Drawn from the closed-candle signal, not from every tick.
+  const { strategy, patterns } = useFuturesSettings();
+  const wantsFutures = !isSpot && info !== null;
+  const futuresSymbols = useMemo(() => (wantsFutures ? [symbol] : NO_SYMBOLS), [wantsFutures, symbol]);
+  const futures = useFuturesSignals(futuresSymbols, NO_SYMBOLS, strategy, timeframe, true);
+  const futuresSignal = useMemo(() => (isSpot ? null : (verdictOf(futures.results[symbol], patterns, Number.NaN)?.planned ?? null)), [isSpot, futures.results, symbol, patterns]);
   const chartCandles = useMemo(() => (candles.forming ? [...closed, candles.forming] : closed), [closed, candles.forming]);
   const firstCandle = closed[0]?.time ?? 0;
   const chartPlan = useMemo((): ChartPlan => {
@@ -111,6 +123,15 @@ export function CoinView({
       );
       plan.boxes.push({ from: Math.max(firstCandle, Math.floor(p.boughtAt / step) * step), entry: p.price, stop: p.stop, target: p.target });
     }
+    if (futuresSignal) {
+      const f = futuresSignal;
+      plan.lines.push(
+        { price: f.entry, title: f.side === "long" ? "ورود LONG" : "ورود SHORT", tone: "entry" },
+        { price: f.target, title: "حد سود", tone: "target" },
+        { price: f.stop, title: "حد ضرر", tone: "stop" },
+      );
+      plan.boxes.push({ from: Math.max(firstCandle, Math.floor(f.time / step) * step), entry: f.entry, stop: f.stop, target: f.target });
+    }
     if (!signal) return plan;
     if (signal.verdict === "buy" && signal.plan) {
       if (open.length === 0) {
@@ -125,7 +146,7 @@ export function CoinView({
       for (const c of signal.conditions) plan.lines.push({ price: c.trigger, title: c.kind === "breakout" ? "ورود با شکست" : "ورود در برگشت", tone: "wait" });
     }
     return plan;
-  }, [positions, signal, timeframe, firstCandle]);
+  }, [positions, signal, futuresSignal, timeframe, firstCandle]);
 
   // Indicators: the closed part is computed once per candle, a live tick only adds one step.
   const formingClose = candles.forming?.close ?? null;
@@ -217,7 +238,7 @@ export function CoinView({
           <PositionsPanel symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} signal={signal} candles={chartCandles} positions={positions} />
         </div>
       ) : (
-        <p className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs text-slate-400">سیگنال خرید فقط برای بازار اسپات است؛ همین ارز را در بخش اسپات باز کنید.</p>
+        <FuturesPanel data={futures} symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} />
       )}
 
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -303,8 +324,9 @@ export function CoinView({
                   chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
               />
-              <TrendPanel analysis={analysis.result} tickSize={tick} />
-              <LevelsPanel analysis={analysis.result} tickSize={tick} price={price} />
+              {/* On futures "strategy 1 / 2" are the names of the signal strategies. */}
+              <TrendPanel analysis={analysis.result} tickSize={tick} title={isSpot ? undefined : "تشخیص روند"} />
+              <LevelsPanel analysis={analysis.result} tickSize={tick} price={price} title={isSpot ? undefined : "حمایت و مقاومت"} />
             </>
           ) : (
             !candles.error && <div className="glass h-64 animate-pulse rounded-2xl" />

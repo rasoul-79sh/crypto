@@ -6,6 +6,8 @@ import { FRESH_CANDLES, PATTERN_LABEL, type ReversalPattern } from "@/lib/analys
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
 import type { ScanItem } from "@/lib/scan-types";
 import { nextRsiSort, TABLE_RSI_PERIOD, type RsiReading, type RsiSort } from "@/lib/rsi";
+import { liveVerdict } from "@/lib/signal/positions";
+import type { SignalSummary, Verdict } from "@/lib/signal/types";
 import { TIMEFRAME_LABEL, type MarketSummary, type MarketType, type Timeframe } from "@/lib/types";
 import { AlertButton } from "@/components/alerts/AlertButton";
 import { CoinAvatar } from "@/components/ui/CoinLogo";
@@ -39,6 +41,7 @@ export function CoinTable({
   rsiSort = null,
   onRsiSort,
   onVisibleSymbolsChange,
+  signals,
 }: {
   rows: CoinRow[];
   market: MarketType;
@@ -50,6 +53,8 @@ export function CoinTable({
   onRsiSort?: (next: RsiSort) => void;
   /** Called with the symbols of the rows currently on screen (used to stream live prices only for those). */
   onVisibleSymbolsChange?: (symbols: string[]) => void;
+  /** Buy signals per symbol (spot only); undefined = no such column. */
+  signals?: Record<string, SignalSummary>;
 }) {
   const favKeys = useFavoriteKeys();
   const tbodyRef = useVisibleRows(rows, onVisibleSymbolsChange);
@@ -59,12 +64,17 @@ export function CoinTable({
   return (
     <div className="md:overflow-x-auto">
       {/* Below `md` the same rows are laid out as cards (see Row). */}
-      <table className="block w-full text-sm md:table md:min-w-[1080px]">
+      <table className={`block w-full text-sm md:table ${signals ? "md:min-w-[1220px]" : "md:min-w-[1080px]"}`}>
         <thead className="hidden md:table-header-group">
           <tr className="text-right text-xs text-slate-500">
             <th className="px-4 py-3 font-medium">#</th>
             <th className="px-4 py-3 font-medium">ارز</th>
             <th className="px-4 py-3 font-medium">قیمت لحظه‌ای</th>
+            {signals && (
+              <th className="px-4 py-3 font-medium" title="شانس رسیدن به هدف قبل از حد ضرر، بر اساس گذشته همین روش">
+                بخرم؟ <span className="text-[10px] text-slate-500">({TIMEFRAME_LABEL[timeframe]})</span>
+              </th>
+            )}
             <th className="px-4 py-3 font-medium">تغییر ۲۴h</th>
             <th className="px-4 py-3 font-medium">حجم ۲۴h (USDT)</th>
             <th className="px-4 py-3 font-medium" aria-sort={rsiSort === "asc" ? "ascending" : rsiSort === "desc" ? "descending" : "none"}>
@@ -95,6 +105,7 @@ export function CoinTable({
               rsiUpdating={rsi[r.symbol]?.updating ?? false}
               rsiNote={rsi[r.symbol]?.note ?? null}
               reversal={r.scan?.ok ? (r.scan.reversal?.pattern ?? null) : null}
+              {...signalProps(signals, r)}
               isFavorite={favKeys.has(favoriteKey(market, r.symbol))}
             />
           ))}
@@ -112,6 +123,9 @@ const Row = memo(function Row({
   rsiUpdating,
   rsiNote,
   reversal,
+  verdict,
+  chance,
+  signalNote,
   isFavorite,
 }: {
   row: CoinRow;
@@ -124,7 +138,7 @@ const Row = memo(function Row({
   /** Bullish reversal candle in the last few closed candles of `timeframe`. */
   reversal: ReversalPattern | null;
   isFavorite: boolean;
-}) {
+} & SignalProps) {
   const href = `/${market}/${encodeURIComponent(row.symbol)}?tf=${timeframe}`;
   const flash = usePriceFlash(row.livePrice);
   return (
@@ -174,11 +188,18 @@ const Row = memo(function Row({
           {formatPercent(row.liveChange)}
         </span>
       </td>
+      {verdict !== undefined && (
+        <td className="col-span-3 col-start-1 row-start-2 mt-2.5 md:px-4 md:py-3">
+          <Link href={href} title={signalNote} className="block">
+            <SignalCell verdict={verdict} chance={chance} note={signalNote} />
+          </Link>
+        </td>
+      )}
       <td className={`num hidden px-4 py-3 font-semibold md:table-cell ${row.liveChange >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
         {formatPercent(row.liveChange)}
       </td>
       <td className="num hidden px-4 py-3 text-slate-300 md:table-cell">{formatCompact(row.liveQuoteVolume)}</td>
-      <td className="col-span-2 col-start-1 row-start-2 mt-2 flex items-center gap-3 text-[11px] text-slate-500 md:table-cell md:px-4 md:py-3 md:text-sm">
+      <td className="col-span-2 col-start-1 row-start-3 mt-2 flex items-center gap-3 text-[11px] text-slate-500 md:table-cell md:px-4 md:py-3 md:text-sm">
         <span className="flex items-center gap-1.5 md:hidden">RSI</span>
         <RsiCell value={rsiValue} updating={rsiUpdating} note={rsiNote} />
         <span className="md:hidden">
@@ -186,7 +207,7 @@ const Row = memo(function Row({
         </span>
       </td>
       {/* Phones: the three trends share one line. */}
-      <td className="col-span-3 col-start-1 row-start-3 mt-2.5 grid grid-cols-3 gap-1.5 md:hidden">
+      <td className="col-span-3 col-start-1 row-start-4 mt-2.5 grid grid-cols-3 gap-1.5 md:hidden">
         {TREND_COLUMNS.map((tf) => (
           <span key={tf} className="flex min-w-0 flex-col items-center gap-1 rounded-lg bg-white/[0.03] px-1 py-1.5">
             <span className="text-[10px] text-slate-500">{TREND_COLUMN_LABEL[tf]}</span>
@@ -199,12 +220,12 @@ const Row = memo(function Row({
           <TrendCell item={row.trends[tf]} />
         </td>
       ))}
-      <td className="col-start-3 row-start-2 mt-2 text-left md:px-4 md:py-3">
+      <td className="col-start-3 row-start-3 mt-2 text-left md:px-4 md:py-3">
         <span className="inline-flex items-center gap-1.5">
           <AlertButton coin={{ market, symbol: row.symbol, base: row.base, price: row.livePrice, tickSize: row.tickSize }} />
           <Link
             href={href}
-            className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-semibold text-slate-300 opacity-70 transition group-hover:border-sky-500/40 group-hover:text-white group-hover:opacity-100"
+            className="rounded-lg border border-white/10 px-3 py-1.5 text-xs whitespace-nowrap font-semibold text-slate-300 opacity-70 transition group-hover:border-sky-500/40 group-hover:text-white group-hover:opacity-100"
           >
             نمودار ←
           </Link>
@@ -213,6 +234,50 @@ const Row = memo(function Row({
     </tr>
   );
 });
+
+/** Plain values, so a row is only drawn again when its own signal changes. */
+interface SignalProps {
+  /** undefined = no signal column; null = still being computed; "none" = cannot be computed. */
+  verdict: Verdict | "none" | null | undefined;
+  /** Percent; null = not shown. */
+  chance: number | null;
+  signalNote: string;
+}
+
+function signalProps(signals: Record<string, SignalSummary> | undefined, r: CoinRow): SignalProps {
+  if (!signals) return { verdict: undefined, chance: null, signalNote: "" };
+  const s = signals[r.symbol];
+  if (!s) return { verdict: null, chance: null, signalNote: "در حال بررسی…" };
+  if (!s.ok) return { verdict: s.retryable ? null : "none", chance: null, signalNote: s.error };
+  const verdict = liveVerdict(s.verdict, s.plan, r.livePrice);
+  const chance = Math.round(s.chance * 100);
+  // A chance next to "do not buy" would read as an invitation: it only holds in a rising trend.
+  if (verdict === "avoid") return { verdict, chance: null, signalNote: s.verdict === "avoid" ? "خلاف روند" : "زیر حد ضرر رفت" };
+  if (verdict === "buy") return { verdict, chance, signalNote: `هدف ${formatPrice(s.plan!.target, r.tickSize)}` };
+  if (s.verdict === "buy") return { verdict, chance, signalNote: "از قیمت ورود دور شده" };
+  return { verdict, chance, signalNote: s.waitFor !== null ? `منتظر ${formatPrice(s.waitFor, r.tickSize)}` : "نقطه ورود ندارد" };
+}
+
+const VERDICT: Record<Verdict, { text: string; cls: string }> = {
+  buy: { text: "✓ بخر", cls: "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40" },
+  wait: { text: "صبر کن", cls: "bg-amber-500/10 text-amber-300 ring-amber-500/25" },
+  avoid: { text: "✕ نخر", cls: "bg-rose-500/10 text-rose-300 ring-rose-500/25" },
+};
+
+function SignalCell({ verdict, chance, note }: { verdict: Verdict | "none" | null; chance: number | null; note: string }) {
+  if (verdict === null) return <span className="block h-7 w-full rounded-lg bg-white/5 md:w-24" />;
+  if (verdict === "none") return <span className="text-[11px] text-slate-500">سابقه کافی ندارد</span>;
+  const v = VERDICT[verdict];
+  return (
+    <span className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 ring-1 md:inline-block md:py-1 ${v.cls}`}>
+      <span className="flex items-baseline gap-2 whitespace-nowrap">
+        <b className="text-xs">{v.text}</b>
+        {chance !== null && <b className="num text-sm">{chance}%</b>}
+      </span>
+      <span className="mr-auto text-[11px] whitespace-nowrap text-slate-400 md:mr-0 md:block md:text-[10px]">{note}</span>
+    </span>
+  );
+}
 
 /**
  * Watches which rows are on screen (plus a margin above and below) and reports

@@ -5,7 +5,7 @@ import { directionFor, requestNotificationPermission, unlockAudio } from "@/lib/
 import { formatPrice } from "@/lib/format";
 import { createAlert, useAlerts } from "@/lib/my-alerts";
 import { MAX_HOLD, SETUP_LABEL, type Condition, type TradePlan } from "@/lib/signal/engine";
-import { maxEntry } from "@/lib/signal/positions";
+import { liveVerdict, maxEntry } from "@/lib/signal/positions";
 import type { SpotSignal, Verdict } from "@/lib/signal/types";
 import { TIMEFRAME_LABEL, TIMEFRAME_MS, type Timeframe } from "@/lib/types";
 
@@ -26,8 +26,9 @@ const pct = (from: number, to: number) => `${to >= from ? "+" : ""}${((to / from
 /** What the closed candles said, corrected for where the price is right now. */
 function liveView(s: SpotSignal, price: number): { verdict: Verdict; summary: string } {
   if (s.verdict === "buy" && s.plan) {
-    if (price <= s.plan.stop) return { verdict: "avoid", summary: "قیمت از زمان این سیگنال زیر حد ضرر رفته و سیگنال باطل شده است." };
-    if (price > maxEntry(s.plan)) return { verdict: "wait", summary: "سیگنال خرید بود، ولی قیمت از نقطه ورود دور شده است. دنبال قیمت ندو و منتظر برگشت بمان." };
+    const now = liveVerdict(s.verdict, s.plan, price);
+    if (now === "avoid") return { verdict: "avoid", summary: "قیمت از زمان این سیگنال زیر حد ضرر رفته و سیگنال باطل شده است." };
+    if (now === "wait") return { verdict: "wait", summary: "سیگنال خرید بود، ولی قیمت از نقطه ورود دور شده است. دنبال قیمت ندو و منتظر برگشت بمان." };
     return { verdict: "buy", summary: `روش: ${SETUP_LABEL[s.setup!]}. روند، جای خرید و سابقه این روش همه موافق‌اند.` };
   }
   if (s.verdict === "avoid") {
