@@ -2,22 +2,25 @@ import "server-only";
 import { InsufficientDataError } from "@/lib/analysis";
 import { TtlCache } from "@/lib/cache";
 import { msUntilNextClose } from "@/lib/candles";
-import { bigTrends, runMtf } from "@/lib/futures/mtf";
-import { runPatterns, WARMUP } from "@/lib/futures/patterns";
+import { backtest, noTradeView, runPullback, trendReader } from "@/lib/futures/pullback";
+import { MIN_CANDLES } from "@/lib/futures/structure";
 import { addRecords } from "@/lib/futures/trade";
-import type { FuturesResult, StrategyId, TradeRecord } from "@/lib/futures/types";
-import type { Candle, Timeframe } from "@/lib/types";
+import { NO_RECORD, SHORT_WINDOWS, WINDOWS, type BacktestComparison, type FuturesResult } from "@/lib/futures/types";
+import { TIMEFRAME_MS, type Candle, type Timeframe } from "@/lib/types";
 import { getKlines, isBehind } from "./klines";
 import type { Priority } from "./rate-limiter";
 
-/** Large coins whose combined record is shown as the track record of a strategy. */
-const POOL = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LINK"].map((c) => `${c}-SWAP-USDT`);
+/** Large coins on which the rule is tested. */
+const POOL = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LINK", "AVAX", "SUI", "LTC", "DOT", "TRX", "NEAR", "APT", "ARB", "OP", "UNI", "AAVE", "FIL"].map((c) => `${c}-SWAP-USDT`);
 const POOL_TTL = 12 * 60 * 60_000;
+/** Pages of 1000 candles (about 10 days each) of 15m history for the test. */
+const POOL_PAGES = 3;
+const DAY = TIMEFRAME_MS["1d"];
 
-const results = new TtlCache<FuturesResult>(3_000);
-/** Daily and 4h candles change rarely; keeping them saves most downloads of strategy 2. */
+const results = new TtlCache<FuturesResult>(1_500);
+/** Daily and 4h candles change rarely; keeping them saves most downloads. */
 const bigCandles = new TtlCache<Candle[]>(1_200);
-const pools = new TtlCache<Record<string, TradeRecord>>(8);
+const pools = new TtlCache<BacktestComparison>(1);
 
 /** Lets other requests run between slices of the calculation. */
 const pause = () => new Promise<void>((r) => setImmediate(r));
@@ -28,74 +31,73 @@ const ttlOf = (candles: Candle[], tf: Timeframe) => {
   return last && isBehind(last.time, tf) ? Math.min(20_000, next) : next;
 };
 
-const download = async (symbol: string, tf: Timeframe, limit: number, priority: Priority) =>
-  (await getKlines("futures", symbol, tf, { limit, priority, maxAgeMs: 0 })).closed;
+const download = async (symbol: string, tf: Timeframe, limit: number, priority: Priority, endTime?: number) =>
+  (await getKlines("futures", symbol, tf, { limit: Math.min(1000, limit), priority, maxAgeMs: 0, endTime })).closed;
 
-const bigOf = (symbol: string, tf: "4h" | "1d", limit: number, priority: Priority) =>
+/** Candles needed to know the last window at every moment of `days` past days. */
+const needed = (tf: Timeframe, days: number) => WINDOWS[tf] + Math.ceil((days * DAY) / TIMEFRAME_MS[tf]) + 2;
+
+const bigOf = (symbol: string, tf: "4h" | "1d", priority: Priority) =>
   bigCandles.getOrLoad(`${symbol}:${tf}`, async () => {
-    const value = await download(symbol, tf, limit, priority);
+    const value = await download(symbol, tf, needed(tf, 11), priority);
     return { value, ttlMs: ttlOf(value, tf) };
   });
 
-async function loadPatterns(symbol: string, tf: Timeframe, priority: Priority): Promise<{ value: FuturesResult; ttlMs: number }> {
-  const closed = await download(symbol, tf, 1000, priority);
-  if (closed.length < WARMUP) throw new InsufficientDataError(closed.length, WARMUP);
-  const rules = await runPatterns(closed, tf, pause);
-  return { value: { symbol, ok: true, strategy: "patterns", timeframe: tf, lastClose: closed[closed.length - 1].close, rules }, ttlMs: ttlOf(closed, tf) };
-}
-
-async function loadMtf(symbol: string, priority: Priority, always = false): Promise<{ value: FuturesResult; ttlMs: number }> {
-  const [d1, h4] = await Promise.all([bigOf(symbol, "1d", 400, priority), bigOf(symbol, "4h", 700, priority)]);
-  if (h4.length === 0) throw new InsufficientDataError(0, 60);
-  const big = bigTrends({ d1, h4 });
-  const now = Date.now();
+async function loadSignal(symbol: string, priority: Priority): Promise<{ value: FuturesResult; ttlMs: number }> {
+  const [d1, h4] = await Promise.all([bigOf(symbol, "1d", priority), bigOf(symbol, "4h", priority)]);
+  if (h4.length < MIN_CANDLES || d1.length < MIN_CANDLES) throw new InsufficientDataError(Math.min(h4.length, d1.length), MIN_CANDLES);
+  const { trends, side } = trendReader({ "1d": d1, "4h": h4, "1h": [] })(Date.now());
   // Without agreement there can be no entry, so the small timeframes are not even downloaded.
-  if (!always && !big.at(now).aligned) {
-    const { view, rule } = await runMtf({ d1, h4 }, now, big, pause);
-    return { value: { symbol, ok: true, strategy: "mtf", lastClose: h4[h4.length - 1].close, view, rule }, ttlMs: Math.min(ttlOf(h4, "4h"), ttlOf(d1, "1d")) };
+  if (!side) {
+    return { value: { symbol, ok: true, lastClose: h4[h4.length - 1].close, ...noTradeView(trends) }, ttlMs: Math.min(ttlOf(h4, "4h"), ttlOf(d1, "1d")) };
   }
-  const [h1, m15] = await Promise.all([download(symbol, "1h", 1000, priority), download(symbol, "15m", 1000, priority)]);
-  const { view, rule } = await runMtf({ d1, h4, h1, m15 }, now, big, pause);
-  const last = (m15.length ? m15 : h4).at(-1)!;
-  return { value: { symbol, ok: true, strategy: "mtf", lastClose: last.close, view, rule }, ttlMs: Math.min(ttlOf(m15, "15m"), ttlOf(h1, "1h")) };
+  const [h1, m15] = await Promise.all([download(symbol, "1h", needed("1h", 11), priority), download(symbol, "15m", 1000, priority)]);
+  if (m15.length === 0) throw new InsufficientDataError(0, WINDOWS["15m"]);
+  const view = await runPullback({ "1d": d1, "4h": h4, "1h": h1, "15m": m15 }, WINDOWS, pause);
+  return { value: { symbol, ok: true, lastClose: m15[m15.length - 1].close, ...view }, ttlMs: Math.min(ttlOf(m15, "15m"), ttlOf(h1, "1h")) };
 }
 
-const load = (symbol: string, strategy: StrategyId, tf: Timeframe, priority: Priority) =>
-  results.getOrLoad(keyOf(symbol, strategy, tf), () => (strategy === "patterns" ? loadPatterns(symbol, tf, priority) : loadMtf(symbol, priority)));
-
-const scopeOf = (strategy: StrategyId, tf: Timeframe) => (strategy === "patterns" ? `patterns:${tf}` : "mtf");
-const keyOf = (symbol: string, strategy: StrategyId, tf: Timeframe) => `${symbol}:${scopeOf(strategy, tf)}`;
-
-const loadPool = (strategy: StrategyId, tf: Timeframe) =>
-  pools.getOrLoad(scopeOf(strategy, tf), async () => {
-    const sum: Record<string, TradeRecord> = {};
-    let loaded = 0;
+/** The same rule on several weeks of large coins, with the chosen windows and with 30 candles everywhere. */
+const loadPool = () =>
+  pools.getOrLoad("pool", async () => {
+    const out: BacktestComparison = { coins: 0, days: 0, current: NO_RECORD, short: NO_RECORD };
+    const start = WINDOWS["15m"];
     for (const symbol of POOL) {
       try {
-        const { value } = strategy === "patterns" ? await loadPatterns(symbol, tf, "normal") : await loadMtf(symbol, "normal", true);
-        if (!value.ok) continue;
-        const records = value.strategy === "patterns" ? Object.entries(value.rules).map(([id, r]) => [id, r.record] as const) : [["mtf", value.rule.record] as const];
-        for (const [id, r] of records) sum[id] = sum[id] ? addRecords(sum[id], r) : r;
-        loaded++;
+        let m15: Candle[] = [];
+        for (let page = 0; page < POOL_PAGES; page++) {
+          const older = await download(symbol, "15m", 1000, "normal", m15[0] ? m15[0].time - 1 : undefined);
+          const fresh = m15[0] ? older.filter((c) => c.time < m15[0].time) : older;
+          if (fresh.length === 0) break;
+          m15 = [...fresh, ...m15];
+        }
+        const days = (m15.length * TIMEFRAME_MS["15m"]) / DAY;
+        if (days < 5) continue;
+        const [d1, h4, h1] = await Promise.all((["1d", "4h", "1h"] as const).map((tf) => download(symbol, tf, needed(tf, days), "normal")));
+        const data = { "1d": d1, "4h": h4, "1h": h1, "15m": m15 };
+        out.current = addRecords(out.current, (await backtest(data, WINDOWS, start, pause)).record);
+        out.short = addRecords(out.short, (await backtest(data, SHORT_WINDOWS, start, pause)).record);
+        out.coins++;
+        out.days = Math.max(out.days, Math.round(days));
       } catch {
         // Not listed or not reachable: the others still count.
       }
     }
-    return { value: sum, ttlMs: loaded >= 5 ? POOL_TTL : 60_000 };
+    return { value: out, ttlMs: out.coins >= 10 ? POOL_TTL : 60_000 };
   });
 
-/** Ready record, or null while it is computed in the background; the page asks again. */
-export function getFuturesPool(strategy: StrategyId, tf: Timeframe): Record<string, TradeRecord> | null {
-  const ready = pools.get(scopeOf(strategy, tf));
-  if (!ready) void loadPool(strategy, tf).catch(() => {});
+/** Ready comparison, or null while it is computed in the background; the page asks again. */
+export function getFuturesBacktest(): BacktestComparison | null {
+  const ready = pools.get("pool");
+  if (!ready) void loadPool().catch(() => {});
   return ready ?? null;
 }
 
-export async function getFuturesSignals(symbols: string[], strategy: StrategyId, tf: Timeframe, priority: Priority): Promise<FuturesResult[]> {
+export async function getFuturesSignals(symbols: string[], priority: Priority): Promise<FuturesResult[]> {
   return Promise.all(
     symbols.map(async (symbol): Promise<FuturesResult> => {
       try {
-        return await load(symbol, strategy, tf, priority);
+        return await results.getOrLoad(symbol, () => loadSignal(symbol, priority));
       } catch (err) {
         const few = err instanceof InsufficientDataError;
         return { symbol, ok: false, error: few ? "سابقه این ارز برای تحلیل کافی نیست." : (err as Error).message, retryable: !few };

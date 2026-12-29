@@ -27,7 +27,6 @@ import { buildHigher } from "@/lib/analysis/pivots";
 import { rsiDataProblem } from "@/lib/candles";
 import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
 import { IndicatorToolbar } from "@/components/chart/IndicatorToolbar";
-import { useFuturesSettings } from "@/lib/futures/settings";
 import { verdictOf } from "@/lib/futures/view";
 import { usePositions } from "@/lib/my-positions";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
@@ -102,12 +101,17 @@ export function CoinView({
   const { signal, error: signalError } = useSpotSignal(isSpot && info ? symbol : null, timeframe);
   const allPositions = usePositions();
   const positions = useMemo(() => (isSpot ? allPositions.filter((p) => p.symbol === symbol) : []), [allPositions, isSpot, symbol]);
-  // Futures: the strategy the user picked. Drawn from the closed-candle signal, not from every tick.
-  const { strategy, patterns } = useFuturesSettings();
+  // Futures: buy / sell / wait / stay out, with the zone to wait for drawn on the chart.
   const wantsFutures = !isSpot && info !== null;
   const futuresSymbols = useMemo(() => (wantsFutures ? [symbol] : NO_SYMBOLS), [wantsFutures, symbol]);
-  const futures = useFuturesSignals(futuresSymbols, NO_SYMBOLS, strategy, timeframe, true);
-  const futuresSignal = useMemo(() => (isSpot ? null : (verdictOf(futures.results[symbol], patterns, Number.NaN)?.planned ?? null)), [isSpot, futures.results, symbol, patterns]);
+  const futures = useFuturesSignals(futuresSymbols, NO_SYMBOLS, true);
+  const futuresResult = isSpot ? undefined : futures.results[symbol];
+  const livePrice = candles.forming?.close ?? live?.price ?? info?.lastPrice ?? Number.NaN;
+  const futuresNow = verdictOf(futuresResult, livePrice);
+  // New object only when what is drawn changes, not on every price tick.
+  const drawnSignal = futuresNow?.signal ?? null;
+  const drawnWait = futuresNow?.wait ?? null;
+  const futuresView = useMemo(() => ({ signal: drawnSignal, wait: drawnWait }), [drawnSignal, drawnWait]);
   const chartCandles = useMemo(() => (candles.forming ? [...closed, candles.forming] : closed), [closed, candles.forming]);
   const firstCandle = closed[0]?.time ?? 0;
   const chartPlan = useMemo((): ChartPlan => {
@@ -123,14 +127,28 @@ export function CoinView({
       );
       plan.boxes.push({ from: Math.max(firstCandle, Math.floor(p.boughtAt / step) * step), entry: p.price, stop: p.stop, target: p.target });
     }
-    if (futuresSignal) {
-      const f = futuresSignal;
+    const f = futuresView?.signal;
+    const w = futuresView?.wait;
+    if (f) {
       plan.lines.push(
         { price: f.entry, title: f.side === "long" ? "ورود LONG" : "ورود SHORT", tone: "entry" },
         { price: f.target, title: "حد سود", tone: "target" },
         { price: f.stop, title: "حد ضرر", tone: "stop" },
       );
       plan.boxes.push({ from: Math.max(firstCandle, Math.floor(f.time / step) * step), entry: f.entry, stop: f.stop, target: f.target });
+    }
+    if (w) {
+      const act = w.side === "long" ? "خرید" : "فروش";
+      plan.zones = [
+        {
+          low: w.zone.low,
+          high: w.zone.high,
+          side: w.side,
+          text: w.reached ? `ناحیه ${act}: منتظر کندل برگشتی ۱۵ دقیقه` : `ناحیه ${act}: صبر کن تا قیمت به این‌جا برسد`,
+          show: [w.stop, w.target],
+        },
+      ];
+      plan.lines.push({ price: w.target, title: "حد سود احتمالی", tone: "target" }, { price: w.stop, title: "حد ضرر احتمالی", tone: "stop" });
     }
     if (!signal) return plan;
     if (signal.verdict === "buy" && signal.plan) {
@@ -146,7 +164,7 @@ export function CoinView({
       for (const c of signal.conditions) plan.lines.push({ price: c.trigger, title: c.kind === "breakout" ? "ورود با شکست" : "ورود در برگشت", tone: "wait" });
     }
     return plan;
-  }, [positions, signal, futuresSignal, timeframe, firstCandle]);
+  }, [positions, signal, futuresView, timeframe, firstCandle]);
 
   // Indicators: the closed part is computed once per candle, a live tick only adds one step.
   const formingClose = candles.forming?.close ?? null;
@@ -169,7 +187,7 @@ export function CoinView({
     router.replace(`${pathname}?tf=${tf}`, { scroll: false });
   };
 
-  const price = candles.forming?.close ?? live?.price ?? info?.lastPrice ?? Number.NaN;
+  const price = livePrice;
   const change = live?.changePercent ?? info?.changePercent24h ?? Number.NaN;
   const quoteVol = live && Number.isFinite(live.quoteVolume) ? live.quoteVolume : info?.quoteVolume24h ?? Number.NaN;
   const tick = info?.tickSize ?? 0;
@@ -238,7 +256,19 @@ export function CoinView({
           <PositionsPanel symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} signal={signal} candles={chartCandles} positions={positions} />
         </div>
       ) : (
-        <FuturesPanel data={futures} symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} />
+        <FuturesPanel
+          result={futuresResult}
+          verdict={futuresNow}
+          error={futures.error}
+          backtest={futures.backtest}
+          base={info?.base ?? ""}
+          price={price}
+          tickSize={tick}
+          onShowChart={() => {
+            if (timeframe !== "15m") changeTf("15m");
+            chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        />
       )}
 
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -324,7 +354,6 @@ export function CoinView({
                   chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
               />
-              {/* On futures "strategy 1 / 2" are the names of the signal strategies. */}
               <TrendPanel analysis={analysis.result} tickSize={tick} title={isSpot ? undefined : "تشخیص روند"} />
               <LevelsPanel analysis={analysis.result} tickSize={tick} price={price} title={isSpot ? undefined : "حمایت و مقاومت"} />
             </>

@@ -1,41 +1,36 @@
-import { choosePattern } from "./patterns";
 import { liveState } from "./trade";
-import type { FuturesResult, FuturesSignal, MtfView, PatternId, Zone } from "./types";
+import type { FuturesResult, FuturesSignal, WaitPlan } from "./types";
 
+/** enter = buy or sell now, wait = the direction is right but the moment is not, no = stay out. */
 export interface Verdict {
-  /** The signal to act on now; null = NO TRADE. */
+  action: "enter" | "wait" | "no";
   signal: FuturesSignal | null;
-  /** The signal of the closed candles, even when price has left it since. */
-  planned: FuturesSignal | null;
+  /** Zone to wait for; null when there is no suitable one nearby. */
+  wait: WaitPlan | null;
   note: string;
-  agree: PatternId[];
 }
 
 const LEFT = {
-  stopped: "قیمت از زمان این سیگنال از حد ضرر رد شده و سیگنال باطل است.",
-  done: "قیمت به حد سود این سیگنال رسیده است؛ دیگر وارد نشو.",
-  far: "سیگنال داده شد، ولی قیمت از نقطه ورود دور شده است؛ دنبال قیمت ندو.",
+  stopped: "قیمت از حد ضرر آخرین سیگنال رد شده و آن سیگنال باطل است.",
+  done: "قیمت به حد سود آخرین سیگنال رسیده است؛ دیگر وارد نشو.",
+  far: "سیگنال داده شد، ولی قیمت از نقطه ورود دور شده است؛ دنبال قیمت ندو و منتظر برگشت بمان.",
 } as const;
 
 /** What the closed candles said, corrected for where the price is right now. */
-export function verdictOf(r: FuturesResult | undefined, enabled: readonly PatternId[], price: number): Verdict | null {
+export function verdictOf(r: FuturesResult | undefined, price: number): Verdict | null {
   if (!r?.ok) return null;
-  const c = r.strategy === "patterns" ? choosePattern(r.rules, enabled) : { signal: r.rule.signal, note: r.rule.note, agree: [] };
-  if (!c.signal) return { signal: null, planned: null, note: c.note, agree: [] };
-  const state = liveState(c.signal, price);
-  if (state !== "open") return { signal: null, planned: c.signal, note: LEFT[state], agree: c.agree };
-  return { signal: c.signal, planned: c.signal, note: c.note, agree: c.agree };
+  if (!r.side) return { action: "no", signal: null, wait: null, note: r.note };
+  const state = r.signal ? liveState(r.signal, price) : null;
+  if (r.signal && state === "open") return { action: "enter", signal: r.signal, wait: null, note: "" };
+  const d = r.side === "long" ? 1 : -1;
+  // A zone the price has fallen through since the last closed candle is not worth waiting for.
+  const gone = r.wait && Number.isFinite(price) && d * (price - r.wait.stop) <= 0;
+  if (gone) return { action: "wait", signal: null, wait: null, note: "قیمت همین الان از ناحیه رد شد؛ تا بسته‌شدن کندل ۱۵ دقیقه بعدی صبر کن." };
+  return { action: "wait", signal: null, wait: r.wait, note: state && state !== "open" ? LEFT[state] : r.note };
 }
 
-const gap = (z: Zone, price: number) => (price < z.low ? z.low - price : price > z.high ? price - z.high : 0) / price;
-
-/** Where the price is, relative to the nearest zones. */
-export function placeOf(view: Pick<MtfView, "supports" | "resistances">, price: number): string {
-  const s = view.supports[0];
-  const r = view.resistances[0];
-  if (!s && !r) return "ناحیه معتبری نیست";
-  const ds = s ? gap(s, price) : Infinity;
-  const dr = r ? gap(r, price) : Infinity;
-  const [d, name] = ds <= dr ? [ds, "حمایت"] : [dr, "مقاومت"];
-  return d === 0 ? `روی ${name}` : d < 0.01 ? `نزدیک ${name}` : s && r ? "بین حمایت و مقاومت" : s ? "بالای حمایت" : "زیر مقاومت";
+/** How far price still is from the zone, in percent; 0 = inside or beyond its first edge. */
+export function distanceTo(w: Pick<WaitPlan, "side" | "zone">, price: number): number {
+  const gap = w.side === "long" ? price - w.zone.high : w.zone.low - price;
+  return Math.max(0, (gap / price) * 100);
 }

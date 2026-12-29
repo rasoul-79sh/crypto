@@ -1,87 +1,81 @@
 "use client";
 
 import { useState } from "react";
-import type { FuturesSignals } from "@/hooks/useFuturesSignals";
 import { formatPrice, formatTime } from "@/lib/format";
 import { updateFutures, useFuturesSettings } from "@/lib/futures/settings";
 import { FEE, SLIPPAGE } from "@/lib/futures/trade";
-import { PATTERN_NAME, STRATEGY, type FuturesSignal, type Zone } from "@/lib/futures/types";
-import { verdictOf } from "@/lib/futures/view";
-import { TIMEFRAME_LABEL, type Timeframe } from "@/lib/types";
+import type { BacktestComparison, FuturesResult, FuturesSignal, WaitPlan } from "@/lib/futures/types";
+import { distanceTo, type Verdict } from "@/lib/futures/view";
+import { BacktestBox } from "./BacktestBox";
 import { fromEntry, RecordText, SIDE_LOOK, Strength } from "./bits";
-import { StrategyPicker } from "./StrategyPicker";
 import { WhyList } from "./WhyList";
 
-/** The chosen futures strategy on one coin: LONG / SHORT / NO TRADE with plan, reasons and size. */
+const TITLE = { wait: "صبر کن", no: "وارد نشو" } as const;
+const FRAME = { wait: "border-amber-500/40 bg-amber-500/[0.07]", no: "border-white/10 bg-white/[0.03]" } as const;
+const TONE = { wait: "text-amber-300", no: "text-slate-300" } as const;
+
+/** Buy / sell / wait / stay out for one futures coin, with the plan or the zone to wait for. */
 export function FuturesPanel({
-  data,
-  symbol,
+  result,
+  verdict: v,
+  error,
+  backtest,
   base,
   price,
   tickSize,
-  timeframe,
+  onShowChart,
 }: {
-  data: FuturesSignals;
-  symbol: string;
+  result: FuturesResult | undefined;
+  verdict: Verdict | null;
+  error: string | null;
+  backtest: BacktestComparison | null;
   base: string;
   price: number;
   tickSize: number;
-  timeframe: Timeframe;
+  onShowChart: () => void;
 }) {
-  const { strategy, patterns } = useFuturesSettings();
-  const result = data.results[symbol];
-  const v = verdictOf(result, patterns, price);
   if (!result?.ok || !v) {
     return (
-      <>
-        <StrategyPicker pool={data.pool} />
-        <section className="glass rounded-2xl p-4 text-sm text-slate-400 sm:p-5">
-          {result && !result.ok ? (
-            <span className="text-amber-300">{result.error}</span>
-          ) : data.error ? (
-            <span className="text-rose-300">سیگنال آماده نشد: {data.error}</span>
-          ) : (
-            "در حال بررسی این ارز با استراتژی انتخاب‌شده…"
-          )}
-        </section>
-      </>
+      <section className="glass rounded-2xl p-4 text-sm text-slate-400 sm:p-5">
+        {result && !result.ok ? (
+          <span className="text-amber-300">{result.error}</span>
+        ) : error ? (
+          <span className="text-rose-300">سیگنال آماده نشد: {error}</span>
+        ) : (
+          "در حال بررسی روندها و ناحیه‌های این ارز…"
+        )}
+      </section>
     );
   }
   const s = v.signal;
   const look = s ? SIDE_LOOK[s.side] : null;
   const p = (x: number) => formatPrice(x, tickSize);
-  const records = result.strategy === "mtf" ? [["این استراتژی", result.rule.record] as const] : patterns.map((id) => [PATTERN_NAME[id], result.rules[id].record] as const);
 
   return (
     <>
-      <StrategyPicker pool={data.pool} />
-      <section className={`rounded-2xl border p-4 sm:p-5 ${look?.box ?? "border-white/10 bg-white/[0.03]"}`} aria-label="سیگنال فیوچرز">
+      <section className={`rounded-2xl border p-4 sm:p-5 ${look ? look.box : FRAME[v.action === "wait" ? "wait" : "no"]}`} aria-label="سیگنال فیوچرز">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0 flex-1 basis-64">
-            <p className="text-[11px] text-slate-400">
-              سیگنال فیوچرز {base} · {STRATEGY[strategy].short} · {strategy === "mtf" ? (s ? `ورود در ${TIMEFRAME_LABEL[s.timeframe]}` : "ورود در ۱ ساعته یا ۱۵ دقیقه") : `تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}`}
-            </p>
-            <p className={`mt-1 text-3xl font-extrabold ${look?.text ?? "text-slate-300"}`}>
+            <p className="text-[11px] text-slate-400">سیگنال فیوچرز {base} · روند: روزانه و ۴ ساعته · ورود: ۱۵ دقیقه</p>
+            <p className={`mt-1 text-3xl font-extrabold ${look ? look.text : TONE[v.action === "wait" ? "wait" : "no"]}`}>
               {look ? (
                 <>
                   {look.act} <span dir="ltr">({look.name})</span>
                 </>
               ) : (
-                <>
-                  معامله نکن <span className="text-lg" dir="ltr">(NO TRADE)</span>
-                </>
+                TITLE[v.action === "wait" ? "wait" : "no"]
               )}
             </p>
             {s && (
               <p className="mt-2 text-sm leading-7 text-slate-200">
                 به این دلیل: <b className="text-white">{s.title}</b>
-                {v.agree.length > 1 && <> · هم‌جهت با {v.agree.filter((id) => result.strategy === "patterns" && result.rules[id].signal !== s).map((id) => PATTERN_NAME[id]).join(" و ")}</>}
               </p>
             )}
+            {v.wait && <WaitText wait={v.wait} price={price} p={p} />}
           </div>
           {s && (
             <div className="w-full rounded-xl bg-black/20 p-3 sm:w-56">
-              <p className="text-[11px] text-slate-400">قدرت سیگنال از ۱۰۰</p>
+              <p className="text-[11px] text-slate-400">قدرت سیگنال از ۱۰۰ (درصد برد نیست)</p>
               <p className="mt-1 text-lg">
                 <Strength value={s.strength} />
               </p>
@@ -103,35 +97,61 @@ export function FuturesPanel({
           <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
             <Box label="ورود" value={p(s.entry)} note={`${s.side === "long" ? "بالاتر" : "پایین‌تر"} از ${p(s.limit)} وارد نشو`} />
             <Box label="حد ضرر" value={p(s.stop)} note={fromEntry(s, s.stop)} cls="text-rose-300" />
-            <Box label="حد سود" value={p(s.target)} note={fromEntry(s, s.target)} cls="text-emerald-300" />
-            <Box label="سود به ضرر" value={`1:${s.rr.toFixed(1)}`} note={`کندل ${formatTime(s.time)}`} />
+            <Box label="حد سود" value={p(s.target)} note={`${fromEntry(s, s.target)} · ${s.targetName}`} cls="text-emerald-300" />
+            <Box label="سود به ضرر (بعد از کارمزد)" value={`1:${s.rr.toFixed(1)}`} note={`کندل ${formatTime(s.time)}`} />
           </div>
         )}
-        {s && <PositionSize signal={s} />}
+        {v.wait && (
+          <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <Box label={v.wait.side === "long" ? "ناحیه خرید" : "ناحیه فروش"} value={`${p(v.wait.zone.low)} – ${p(v.wait.zone.high)}`} note={v.wait.zone.name} cls="text-amber-200" />
+            <Box label="حد ضرر احتمالی" value={p(v.wait.stop)} note={fromEntry(v.wait, v.wait.stop)} cls="text-rose-300" />
+            <Box label="حد سود احتمالی" value={p(v.wait.target)} note={`${fromEntry(v.wait, v.wait.target)} · ${v.wait.targetName}`} cls="text-emerald-300" />
+            <Box label="سود به ضرر احتمالی" value={`1:${v.wait.rr.toFixed(1)}`} note="عدد دقیق بعد از کندل برگشتی" />
+          </div>
+        )}
+        {(s || v.wait) && (
+          <button type="button" onClick={onShowChart} className="mt-3 rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-sky-500/40 hover:text-white">
+            {s ? "نمایش روی چارت ۱۵ دقیقه ↓" : "نمایش ناحیه ورود روی چارت ۱۵ دقیقه ↓"}
+          </button>
+        )}
+        {s && <PositionSize plan={s} />}
 
         <h3 className="mt-4 mb-2 text-xs font-bold text-slate-300">چرا؟</h3>
-        <WhyList result={result} verdict={v} enabled={patterns} />
+        <WhyList view={result} verdict={v} />
 
-        {result.strategy === "mtf" && (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <Zones title="حمایت‌های معتبر" zones={result.view.supports} tick={tickSize} cls="text-emerald-300" />
-            <Zones title="مقاومت‌های معتبر" zones={result.view.resistances} tick={tickSize} cls="text-rose-300" />
-          </div>
+        {result.side && (
+          <p className="mt-3 text-[11px] leading-6 text-slate-400">
+            سابقه همین قانون روی خود {base} (حدود ۹ روز گذشته): <RecordText record={result.record} />
+          </p>
         )}
-
-        <details className="mt-3 text-[11px] leading-6 text-slate-400">
-          <summary className="cursor-pointer py-1 text-slate-300">سابقه روی خود {base} (بک‌تست)</summary>
-          <ul>
-            {records.map(([name, r]) => (
-              <li key={name}>
-                <b className="text-slate-200">{name}:</b> <RecordText record={r} />
-              </li>
-            ))}
-          </ul>
-          <p>گذشته تضمین آینده نیست. در فیوچرز ممکن است کل پول معامله را از دست بدهی؛ همیشه حد ضرر بگذار.</p>
-        </details>
+        <p className="mt-1 text-[11px] leading-6 text-slate-500">در فیوچرز ممکن است کل پول معامله را از دست بدهی؛ همیشه حد ضرر بگذار.</p>
       </section>
+      <BacktestBox backtest={backtest} />
     </>
+  );
+}
+
+function WaitText({ wait: w, price, p }: { wait: WaitPlan; price: number; p: (x: number) => string }) {
+  const long = w.side === "long";
+  const away = distanceTo(w, price);
+  return (
+    <p className="mt-2 text-sm leading-7 text-slate-200">
+      {w.reached ? (
+        <>قیمت به ناحیه رسیده است. اگر یک کندل برگشتی {long ? "صعودی" : "نزولی"} ۱۵ دقیقه بسته شد، </>
+      ) : (
+        <>
+          اگر قیمت به <b className="num text-white">{p(long ? w.zone.high : w.zone.low)}</b>
+          {away > 0 && (
+            <>
+              {" "}
+              (<span className="num">{away.toFixed(1)}%</span> {long ? "پایین‌تر" : "بالاتر"})
+            </>
+          )}{" "}
+          رسید و یک کندل برگشتی {long ? "صعودی" : "نزولی"} ۱۵ دقیقه بسته شد،{" "}
+        </>
+      )}
+      <b className={long ? "text-emerald-300" : "text-rose-300"}>{long ? "بخر (LONG)" : "بفروش (SHORT)"}</b>. قبل از آن وارد نشو.
+    </p>
   );
 }
 
@@ -145,29 +165,8 @@ function Box({ label, value, note, cls = "text-white" }: { label: string; value:
   );
 }
 
-function Zones({ title, zones, tick, cls }: { title: string; zones: Zone[]; tick: number; cls: string }) {
-  return (
-    <div className="rounded-xl bg-black/20 p-3 text-xs leading-6">
-      <p className="font-bold text-slate-300">{title}</p>
-      {zones.length === 0 && <p className="text-slate-500">ناحیه معتبری پیدا نشد.</p>}
-      <ul>
-        {zones.map((z) => (
-          <li key={`${z.timeframe}${z.low}`} className="flex flex-wrap justify-between gap-x-3">
-            <span className={`num ${cls}`}>
-              {formatPrice(z.low, tick)} – {formatPrice(z.high, tick)}
-            </span>
-            <span className="text-slate-500">
-              {TIMEFRAME_LABEL[z.timeframe]} · امتیاز <span className="num text-slate-300">{z.score}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 /** How much to trade so that a stopped trade costs at most the chosen part (≤ 1%) of the capital. */
-function PositionSize({ signal: s }: { signal: FuturesSignal }) {
+function PositionSize({ plan: s }: { plan: Pick<FuturesSignal, "entry" | "stop"> }) {
   const { capital, risk } = useFuturesSettings();
   const [text, setText] = useState<string | null>(null);
   const distance = Math.abs(s.entry - s.stop) / s.entry;

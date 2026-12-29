@@ -23,7 +23,7 @@ import type { AnalysisResult, PriceZone } from "@/lib/analysis/types";
 import { priceDecimals } from "@/lib/format";
 import type { Candle } from "@/lib/types";
 import { HighlightsPrimitive } from "./HighlightsPrimitive";
-import { PlanPrimitive } from "./PlanPrimitive";
+import { PlanPrimitive, type EntryArea } from "./PlanPrimitive";
 import { ZonesPrimitive, type ChartZone } from "./ZonesPrimitive";
 
 const UP = "#10b981";
@@ -58,6 +58,8 @@ export interface ChartPlan {
   lines: { price: number; title: string; tone: "entry" | "stop" | "target" | "wait" }[];
   /** `from` = open time (ms) of the candle the trade starts on. */
   boxes: { from: number; entry: number; stop: number; target: number }[];
+  /** Areas in which to enter, highlighted over the whole width. */
+  zones?: EntryArea[];
 }
 const NO_PLAN: ChartPlan = { lines: [], boxes: [] };
 const PLAN_COLOR = { entry: "#e2e8f0", stop: DOWN, target: UP, wait: "#38bdf8" };
@@ -414,7 +416,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
         axisLabelVisible: true,
       }),
     );
-    planRef.current?.setBoxes(plan.boxes.map((b) => ({ ...b, from: toChartTime(b.from) })));
+    planRef.current?.setBoxes(plan.boxes.map((b) => ({ ...b, from: toChartTime(b.from) })), plan.zones);
     return () => {
       if (candleRef.current) lines.forEach((l) => cs.removePriceLine(l));
     };

@@ -1,18 +1,17 @@
+import type { Verdict } from "@/lib/futures/view";
 import type { FuturesSignal, Side, TradeRecord } from "@/lib/futures/types";
 
-export const SIDE_LOOK: Record<Side, { name: string; act: string; text: string; badge: string; box: string }> = {
-  long: { name: "LONG", act: "بخر", text: "text-emerald-300", badge: "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40", box: "border-emerald-500/40 bg-emerald-500/10" },
-  short: { name: "SHORT", act: "بفروش", text: "text-rose-300", badge: "bg-rose-500/20 text-rose-300 ring-rose-500/40", box: "border-rose-500/40 bg-rose-500/10" },
+export const SIDE_LOOK: Record<Side, { act: string; name: string; text: string; box: string }> = {
+  long: { act: "بخر", name: "LONG", text: "text-emerald-300", box: "border-emerald-500/40 bg-emerald-500/10" },
+  short: { act: "بفروش", name: "SHORT", text: "text-rose-300", box: "border-rose-500/40 bg-rose-500/10" },
 };
 
-export function SideBadge({ side }: { side: Side | null }) {
-  if (!side) return <span className="inline-block rounded-lg bg-white/5 px-2.5 py-1 text-xs whitespace-nowrap text-slate-400 ring-1 ring-white/10" dir="ltr">NO TRADE</span>;
-  const l = SIDE_LOOK[side];
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold whitespace-nowrap ring-1 ${l.badge}`}>
-      <span dir="ltr">{l.name}</span> {l.act}
-    </span>
-  );
+export function ActionBadge({ verdict: v }: { verdict: Verdict }) {
+  const base = "inline-block rounded-lg px-2.5 py-1 text-xs font-bold whitespace-nowrap ring-1";
+  if (v.action === "no") return <span className={`${base} bg-white/5 text-slate-400 ring-white/10`}>✕ وارد نشو</span>;
+  if (v.action === "wait") return <span className={`${base} bg-amber-500/10 text-amber-300 ring-amber-500/30`}>صبر کن</span>;
+  const long = v.signal!.side === "long";
+  return <span className={`${base} ${long ? "bg-emerald-500/20 text-emerald-300 ring-emerald-500/40" : "bg-rose-500/20 text-rose-300 ring-rose-500/40"}`}>{long ? "✓ بخر" : "✓ بفروش"}</span>;
 }
 
 export function Strength({ value }: { value: number }) {
@@ -26,7 +25,7 @@ export function Strength({ value }: { value: number }) {
   );
 }
 
-export const fromEntry = (s: FuturesSignal, price: number) => `${price >= s.entry ? "+" : ""}${((price / s.entry - 1) * 100).toFixed(1)}%`;
+export const fromEntry = (s: Pick<FuturesSignal, "entry">, price: number) => `${price >= s.entry ? "+" : ""}${((price / s.entry - 1) * 100).toFixed(1)}%`;
 
 /** Past results in plain words; a losing rule is said to be losing. */
 export function RecordText({ record }: { record: TradeRecord | undefined }) {
