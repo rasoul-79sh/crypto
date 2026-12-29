@@ -5,64 +5,74 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { useFuturesSignals } from "@/hooks/useFuturesSignals";
 import { useLiveTickers } from "@/hooks/useLiveTickers";
 import { favoriteKey, toggleFavorite, useFavoriteKeys } from "@/lib/favorites";
-import { formatPercent, formatPrice, formatTime } from "@/lib/format";
-import { useFuturesSettings } from "@/lib/futures/settings";
-import type { FuturesResult, PatternId, StrategyId, Zone } from "@/lib/futures/types";
-import { placeOf, verdictOf } from "@/lib/futures/view";
-import { TIMEFRAME_LABEL, type MarketSummary, type Timeframe } from "@/lib/types";
+import { formatPercent, formatPrice } from "@/lib/format";
+import { LINE_TIMEFRAMES } from "@/lib/futures/trendlines";
+import type { FuturesResult, TrendReading } from "@/lib/futures/types";
+import { distanceTo, verdictOf, type Verdict } from "@/lib/futures/view";
+import { TIMEFRAME_LABEL, type MarketSummary } from "@/lib/types";
 import { AlertButton } from "@/components/alerts/AlertButton";
 import { CoinAvatar } from "@/components/ui/CoinLogo";
 import { StarIcon } from "@/components/ui/HeaderMenus";
 import { TrendBadge } from "@/components/ui/TrendBadge";
-import { SideBadge, Strength } from "./bits";
-import { StrategyPicker } from "./StrategyPicker";
+import { ActionBadge, LineBadge, Strength } from "./bits";
+import { BacktestBox } from "./BacktestBox";
 import { WhyList } from "./WhyList";
 
-type Filter = "all" | "signals" | "long" | "short" | "favorites";
+type Filter = "all" | "long" | "short" | "wait" | "favorites";
 const FILTERS: [Filter, string][] = [
   ["all", "همه"],
-  ["signals", "فقط سیگنال‌ها"],
-  ["long", "LONG"],
-  ["short", "SHORT"],
+  ["long", "✓ بخر"],
+  ["short", "✓ بفروش"],
+  ["wait", "صبر کن"],
   ["favorites", "★ علاقه‌مندی"],
 ];
+const HEADS = ["ارز", "قیمت فعلی", "چه کار کنم؟", "روند روزانه", "روند ۴ ساعته", "روند ۱ ساعته", "خط روند ۱۵ دقیقه", "خط روند ۱ ساعته", "خط روند ۴ ساعته", "قدرت سیگنال", ""];
 const NO_SYMBOLS: string[] = [];
 
-/** Futures list for the chosen strategy. Coins with a signal come first, strongest on top. */
-export function FuturesBoard({ items, ready, timeframe }: { items: MarketSummary[]; ready: boolean; timeframe: Timeframe }) {
-  const { strategy, patterns } = useFuturesSettings();
+/** Buy and sell first (strongest on top), then waiting coins by how near their zone is, then the rest. */
+function orderOf(v: Verdict | null, price: number): number {
+  if (v?.signal) return -1000 - v.signal.strength;
+  if (v?.wait) return v.wait.reached ? -500 : distanceTo(v.wait, price);
+  return v?.action === "wait" ? 1000 : 2000;
+}
+
+/** Futures list: for every coin buy, sell, wait (and where) or stay out. */
+export function FuturesBoard({ items, ready }: { items: MarketSummary[]; ready: boolean }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [visible, setVisible] = useState<string[]>(NO_SYMBOLS);
   const symbols = useMemo(() => (ready ? items.map((m) => m.symbol) : NO_SYMBOLS), [items, ready]);
-  const { results, pool, error } = useFuturesSignals(symbols, visible, strategy, timeframe);
+  const { results, backtest, error } = useFuturesSignals(symbols, visible);
   const live = useLiveTickers(useMemo(() => [...visible].sort(), [visible]));
   const favKeys = useFavoriteKeys();
 
   // Order and filters use the list price (renewed every minute), so rows do not jump while reading.
-  const judged = useMemo(() => {
-    const list = items.map((m) => ({ m, v: verdictOf(results[m.symbol], patterns, m.lastPrice) }));
-    const rank = (x: (typeof list)[number]) => x.v?.signal?.strength ?? -1;
-    return list.sort((a, b) => rank(b) - rank(a) || a.m.rank - b.m.rank);
-  }, [items, results, patterns]);
-  const longs = judged.filter((x) => x.v?.signal?.side === "long").length;
-  const shorts = judged.filter((x) => x.v?.signal?.side === "short").length;
+  const judged = useMemo(
+    () =>
+      items
+        .map((m) => {
+          const v = verdictOf(results[m.symbol], m.lastPrice);
+          return { m, v, order: orderOf(v, m.lastPrice) };
+        })
+        .sort((a, b) => a.order - b.order || a.m.rank - b.m.rank),
+    [items, results],
+  );
+  const count = (f: (v: Verdict) => boolean) => judged.filter((x) => x.v && f(x.v)).length;
   const checked = items.filter((m) => results[m.symbol]).length;
 
   const q = query.trim().toUpperCase();
   const rows = judged.filter(({ m, v }) => {
     if (q && ![m.symbol, m.base, m.name].some((t) => t.toUpperCase().includes(q))) return false;
     if (filter === "favorites") return favKeys.has(favoriteKey("futures", m.symbol));
-    if (filter === "signals") return !!v?.signal;
+    if (filter === "wait") return v?.action === "wait";
     if (filter === "long" || filter === "short") return v?.signal?.side === filter;
     return true;
   });
   const listRef = useVisible(rows.map((r) => r.m.symbol).join(","), setVisible);
-  const heads = strategy === "mtf" ? MTF_HEADS : PATTERN_HEADS;
 
   return (
     <>
-      <StrategyPicker pool={pool} />
+      <BacktestBox backtest={backtest} />
       <section className="glass-tall rounded-2xl">
         <div className="flex flex-col gap-3 border-b border-white/5 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
           <input
@@ -87,22 +97,26 @@ export function FuturesBoard({ items, ready, timeframe }: { items: MarketSummary
           </div>
         </div>
         <p className="border-b border-white/5 px-4 py-2.5 text-xs leading-6 text-slate-400">
-          <b className="num text-emerald-300">{longs}</b> سیگنال LONG و <b className="num text-rose-300">{shorts}</b> سیگنال SHORT · بررسی‌شده <span className="num text-slate-200">{checked}</span> از{" "}
-          <span className="num text-slate-200">{items.length}</span> ارز
-          {strategy === "patterns" ? ` در تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}` : " (روند: روزانه و ۴ ساعته، ورود: ۱ ساعته و ۱۵ دقیقه)"}
+          <b className="num text-emerald-300">{count((v) => v.signal?.side === "long")}</b> بخر · <b className="num text-rose-300">{count((v) => v.signal?.side === "short")}</b> بفروش ·{" "}
+          <b className="num text-amber-300">{count((v) => v.action === "wait")}</b> صبر کن · <b className="num text-slate-200">{count((v) => v.action === "no")}</b> وارد نشو · بررسی‌شده{" "}
+          <span className="num text-slate-200">{checked}</span> از <span className="num text-slate-200">{items.length}</span> ارز
           {error && <span className="text-rose-300"> · خطا: {error} (دوباره تلاش می‌شود)</span>}
         </p>
         {rows.length === 0 ? (
           <p className="p-10 text-center text-sm text-slate-500">
-            {filter === "all" || filter === "favorites" || q ? "ارزی با این مشخصات پیدا نشد." : checked < items.length ? "هنوز سیگنالی پیدا نشده؛ بررسی ارزها ادامه دارد." : "الان هیچ ارزی شرایط این استراتژی را ندارد. معامله نکردن هم یک تصمیم است."}
+            {filter === "all" || filter === "favorites" || q
+              ? "ارزی با این مشخصات پیدا نشد."
+              : checked < items.length
+                ? "هنوز موردی پیدا نشده؛ بررسی ارزها ادامه دارد."
+                : "الان هیچ ارزی در این وضعیت نیست. در بخش «صبر کن» ارزهایی که به ناحیه ورود نزدیک‌ترند بالاترند."}
           </p>
         ) : (
           <div className="md:overflow-x-auto">
-            <table className={`block w-full text-sm md:table ${strategy === "mtf" ? "md:min-w-[1560px]" : "md:min-w-[1160px]"}`}>
+            <table className="block w-full text-sm md:table md:min-w-[1150px]">
               <thead className="hidden md:table-header-group">
                 <tr className="text-right text-xs text-slate-500">
-                  {["ارز", "قیمت فعلی", ...heads, ""].map((h, i) => (
-                    <th key={i} className="px-3 py-3 font-medium whitespace-nowrap">
+                  {HEADS.map((h) => (
+                    <th key={h} className="px-2 py-3 font-medium whitespace-nowrap">
                       {h}
                     </th>
                   ))}
@@ -113,14 +127,10 @@ export function FuturesBoard({ items, ready, timeframe }: { items: MarketSummary
                   <Row
                     key={m.symbol}
                     m={m}
-                    strategy={strategy}
                     result={results[m.symbol]}
-                    enabled={patterns}
                     price={live[m.symbol]?.price ?? m.lastPrice}
                     change={live[m.symbol]?.changePercent ?? m.changePercent24h}
-                    timeframe={timeframe}
                     isFavorite={favKeys.has(favoriteKey("futures", m.symbol))}
-                    columns={heads.length + 3}
                   />
                 ))}
               </tbody>
@@ -132,69 +142,31 @@ export function FuturesBoard({ items, ready, timeframe }: { items: MarketSummary
   );
 }
 
-const PLAN_HEADS = ["ورود", "حد ضرر", "حد سود", "سود به ضرر", "قدرت سیگنال"];
-const PATTERN_HEADS = ["سیگنال", "دلیل", ...PLAN_HEADS, "زمان سیگنال"];
-const MTF_HEADS = ["سیگنال", "روند روزانه", "روند ۴ ساعته", "هم‌جهتی", "نزدیک‌ترین حمایت", "نزدیک‌ترین مقاومت", "وضعیت قیمت", "تایم سیگنال", ...PLAN_HEADS];
-
 /** A table cell on wide screens, a labelled box on phones. `phone` false = only shown in the table. */
-function Cell({ label, children, phone = true, wide }: { label: string; children: ReactNode; phone?: boolean; wide?: boolean }) {
+function Cell({ label, children, phone = true }: { label: string; children: ReactNode; phone?: boolean }) {
   return (
-    <td className={`${phone ? "block" : "hidden"} ${wide ? "col-span-2" : ""} min-w-0 md:table-cell md:px-3 md:py-3`}>
+    <td className={`${phone ? "block" : "hidden"} min-w-0 md:table-cell md:px-2 md:py-3`}>
       <span className="mb-0.5 block text-[10px] text-slate-500 md:hidden">{label}</span>
       {children}
     </td>
   );
 }
 
-const Row = memo(function Row({
-  m,
-  strategy,
-  result,
-  enabled,
-  price,
-  change,
-  timeframe,
-  isFavorite,
-  columns,
-}: {
-  m: MarketSummary;
-  strategy: StrategyId;
-  result: FuturesResult | undefined;
-  enabled: PatternId[];
-  price: number;
-  change: number;
-  timeframe: Timeframe;
-  isFavorite: boolean;
-  columns: number;
-}) {
+const Row = memo(function Row({ m, result, price, change, isFavorite }: { m: MarketSummary; result: FuturesResult | undefined; price: number; change: number; isFavorite: boolean }) {
   const [open, setOpen] = useState(false);
-  const v = verdictOf(result, enabled, price);
+  const v = verdictOf(result, price);
+  const view = result?.ok ? result : null;
   const s = v?.signal ?? null;
-  const view = result?.ok && result.strategy === "mtf" ? result.view : null;
-  const tf = strategy === "mtf" ? (s?.timeframe ?? "1h") : timeframe;
-  const href = `/futures/${encodeURIComponent(m.symbol)}?tf=${tf}`;
+  const chart = `/futures/${encodeURIComponent(m.symbol)}?tf=`;
+  // The entry is decided on 15m, so that is the chart to look at.
+  const href = `${chart}15m`;
   const dash = <span className="text-slate-600">—</span>;
   const p = (x: number) => formatPrice(x, m.tickSize);
 
-  const signalCell = (
-    <Cell label="سیگنال">
-      {result && !result.ok ? <span className="text-[11px] text-slate-500">{result.error}</span> : !v ? <span className="block h-6 w-20 rounded-lg bg-white/5" /> : <SideBadge side={s?.side ?? null} />}
-    </Cell>
-  );
-  const plan = (
-    <>
-      <Cell label="ورود" phone={!!s}>{s ? <span className="num text-white">{p(s.entry)}</span> : dash}</Cell>
-      <Cell label="حد ضرر" phone={!!s}>{s ? <span className="num text-rose-300">{p(s.stop)}</span> : dash}</Cell>
-      <Cell label="حد سود" phone={!!s}>{s ? <span className="num text-emerald-300">{p(s.target)}</span> : dash}</Cell>
-      <Cell label="سود به ضرر" phone={!!s}>{s ? <span className="num text-slate-200">1:{s.rr.toFixed(1)}</span> : dash}</Cell>
-      <Cell label="قدرت سیگنال" phone={!!s}>{s ? <Strength value={s.strength} /> : dash}</Cell>
-    </>
-  );
-
   return (
     <>
-      <tr data-symbol={m.symbol} className={`coin-row grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-white/[0.06] px-3 py-3 md:table-row ${s ? "bg-white/[0.03]" : ""}`}>
-        <td className="block min-w-0 md:table-cell md:px-3 md:py-3">
+      <tr data-symbol={m.symbol} className={`coin-row grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-white/[0.06] px-3 py-3 md:table-row ${s ? (s.side === "long" ? "bg-emerald-500/[0.07]" : "bg-rose-500/[0.07]") : ""}`}>
+        <td className="block min-w-0 md:table-cell md:px-2 md:py-3">
           <span className="flex items-center gap-1.5">
             <button
               type="button"
@@ -211,30 +183,34 @@ const Row = memo(function Row({
             </Link>
           </span>
         </td>
-        <td className="block text-left md:table-cell md:px-3 md:py-3 md:text-right">
+        <td className="block text-left md:table-cell md:px-2 md:py-3 md:text-right">
           <span className="num block font-semibold text-slate-100">{p(price)}</span>
           <span className={`num block text-[11px] ${change >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{formatPercent(change)}</span>
         </td>
-        {signalCell}
-        {strategy === "mtf" ? (
-          <>
-            <Cell label="روند روزانه">{view ? view.daily ? <TrendBadge direction={view.daily} /> : <span className="text-[11px] text-slate-500">داده کم</span> : dash}</Cell>
-            <Cell label="روند ۴ ساعته">{view ? view.h4 ? <TrendBadge direction={view.h4} /> : <span className="text-[11px] text-slate-500">داده کم</span> : dash}</Cell>
-            <Cell label="هم‌جهتی">{view ? <span className={`text-xs whitespace-nowrap ${view.aligned ? "text-emerald-300" : "text-slate-500"}`}>{view.aligned ? "✓ هم‌جهت" : "✕ ناهم‌جهت"}</span> : dash}</Cell>
-            <Cell label="نزدیک‌ترین حمایت">{view ? <ZoneText z={view.supports[0]} tick={m.tickSize} cls="text-emerald-300" /> : dash}</Cell>
-            <Cell label="نزدیک‌ترین مقاومت">{view ? <ZoneText z={view.resistances[0]} tick={m.tickSize} cls="text-rose-300" /> : dash}</Cell>
-            <Cell label="وضعیت قیمت">{view ? <span className="text-xs whitespace-nowrap text-slate-300">{placeOf(view, price)}</span> : dash}</Cell>
-            <Cell label="تایم سیگنال" phone={!!s}>{s ? <span className="text-xs whitespace-nowrap text-slate-300">{TIMEFRAME_LABEL[s.timeframe]}</span> : dash}</Cell>
-            {plan}
-          </>
-        ) : (
-          <>
-            <Cell label="دلیل">{s ? <span className="text-xs leading-6 font-semibold text-slate-200">{s.title}</span> : v ? <span className="text-[11px] text-slate-500">{v.planned ? "از ورود گذشته" : "الگویی نیست"}</span> : dash}</Cell>
-            {plan}
-            <Cell label="زمان سیگنال" phone={!!s}>{s ? <span className="text-xs whitespace-nowrap text-slate-400">{formatTime(s.time)}</span> : dash}</Cell>
-          </>
-        )}
-        <td className="col-span-2 flex items-center gap-1.5 md:table-cell md:px-3 md:py-3 md:text-left md:whitespace-nowrap">
+        <Cell label="چه کار کنم؟">
+          {result && !result.ok ? <span className="text-[11px] text-slate-500">{result.error}</span> : !v ? <span className="block h-6 w-20 rounded-lg bg-white/5" /> : <ActionBadge verdict={v} />}
+        </Cell>
+        <Cell label="روند روزانه" phone={!!view}>{view ? <Trend t={view.trends["1d"]} /> : dash}</Cell>
+        <Cell label="روند ۴ ساعته" phone={!!view}>{view ? <Trend t={view.trends["4h"]} /> : dash}</Cell>
+        <Cell label="روند ۱ ساعته" phone={!!view?.side}>{view?.side ? <Trend t={view.trends["1h"]} /> : dash}</Cell>
+        {LINE_TIMEFRAMES.map((tf) => {
+          const lines = result?.lines?.[tf] ?? [];
+          return (
+            <Cell key={tf} label={`خط روند ${TIMEFRAME_LABEL[tf]}`} phone={lines.length > 0}>
+              {lines.length > 0 ? (
+                <Link href={chart + tf} title="دیدن خط روی نمودار" className="inline-flex flex-col items-start gap-1">
+                  {lines.map((l) => (
+                    <LineBadge key={l.direction} line={l} />
+                  ))}
+                </Link>
+              ) : (
+                dash
+              )}
+            </Cell>
+          );
+        })}
+        <Cell label="قدرت سیگنال" phone={!!s}>{s ? <Strength value={s.strength} /> : dash}</Cell>
+        <td className="col-span-2 flex items-center gap-1.5 md:table-cell md:px-2 md:py-3 md:text-left md:whitespace-nowrap">
           <span className="inline-flex items-center gap-1.5">
             <button
               type="button"
@@ -252,11 +228,11 @@ const Row = memo(function Row({
           </span>
         </td>
       </tr>
-      {open && v && result?.ok && (
+      {open && v && view && (
         <tr className="block border-t border-white/[0.04] bg-black/20 md:table-row">
-          <td colSpan={columns} className="block px-4 py-3 md:table-cell">
+          <td colSpan={HEADS.length} className="block px-4 py-3 md:table-cell">
             <div className="md:max-w-4xl">
-              <WhyList result={result} verdict={v} enabled={enabled} />
+              <WhyList view={view} verdict={v} />
             </div>
           </td>
         </tr>
@@ -265,16 +241,8 @@ const Row = memo(function Row({
   );
 });
 
-function ZoneText({ z, tick, cls }: { z: Zone | undefined; tick: number; cls: string }) {
-  if (!z) return <span className="text-slate-600">—</span>;
-  return (
-    <span title={`ناحیه ${TIMEFRAME_LABEL[z.timeframe]}، از ${formatPrice(z.low, tick)} تا ${formatPrice(z.high, tick)}`}>
-      <span className={`num block text-xs ${cls}`}>{formatPrice((z.low + z.high) / 2, tick)}</span>
-      <span className="block text-[10px] whitespace-nowrap text-slate-500">
-        {TIMEFRAME_LABEL[z.timeframe]} · امتیاز <span className="num">{z.score}</span>
-      </span>
-    </span>
-  );
+function Trend({ t }: { t: TrendReading | null }) {
+  return t ? <TrendBadge direction={t.direction} /> : <span className="text-[11px] text-slate-500">داده کم</span>;
 }
 
 /** Reports which coins are on screen (with a margin), in table order. */

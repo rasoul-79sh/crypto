@@ -1,30 +1,16 @@
-import type { TrendDirection } from "@/lib/analysis/types";
+import type { TrendDirection, TrendLine } from "@/lib/analysis/types";
 import type { Timeframe } from "@/lib/types";
+import type { LineTimeframe } from "./trendlines";
 
-/** The user picks ONE of these; they share no rules and never mix their signals. */
-export type StrategyId = "patterns" | "mtf";
-export const STRATEGY_IDS: readonly StrategyId[] = ["patterns", "mtf"] as const;
-export const isStrategy = (v: unknown): v is StrategyId => v === "patterns" || v === "mtf";
-export const STRATEGY: Record<StrategyId, { title: string; short: string; about: string }> = {
-  patterns: {
-    title: "استراتژی ۱: الگوهای قیمتی",
-    short: "الگوهای قیمتی",
-    about: "کوازیمودو روی حمایت و مقاومت، CHoCH / BOS و Liquidity Sweep، در تایم‌فریمی که انتخاب می‌کنی.",
-  },
-  mtf: {
-    title: "استراتژی ۲: روند + حمایت و مقاومت",
-    short: "روند + حمایت و مقاومت",
-    about: "فقط وقتی روند روزانه و ۴ ساعته هم‌جهت باشند، ورود با تأیید برگشت در ۱ ساعته یا ۱۵ دقیقه.",
-  },
-};
+/** Closed candles the strategy looks at, per timeframe. */
+export type Windows = Record<Timeframe, number>;
 
-export type PatternId = "quasimodo" | "structure" | "sweep";
-export const PATTERN_IDS: readonly PatternId[] = ["quasimodo", "structure", "sweep"] as const;
-export const PATTERN_NAME: Record<PatternId, string> = {
-  quasimodo: "کوازیمودو",
-  structure: "CHoCH / BOS",
-  sweep: "Liquidity Sweep",
-};
+/**
+ * ► Change these numbers to make the futures strategy look further back or less far.
+ * The backtest on the futures page compares them with SHORT_WINDOWS.
+ */
+export const WINDOWS: Windows = { "1d": 60, "4h": 60, "1h": 50, "15m": 100 };
+export const SHORT_WINDOWS: Windows = { "1d": 30, "4h": 30, "1h": 30, "15m": 30 };
 
 export type Side = "long" | "short";
 
@@ -34,27 +20,43 @@ export interface StrengthPart {
   max: number;
 }
 
-export interface FuturesSignal {
+export interface EntryZone {
+  low: number;
+  high: number;
+  /** 0..100 */
+  score: number;
+  /** e.g. "حمایت ۴ ساعته". */
+  name: string;
+}
+
+interface Plan {
   side: Side;
-  timeframe: Timeframe;
-  /** Open time of the closed candle that completed the signal. */
-  time: number;
-  /** Close of that candle. */
   entry: number;
   stop: number;
   target: number;
-  /** Possible gain divided by possible loss. */
+  /** What the target is, e.g. "مقاومت ۱ ساعته". */
+  targetName: string;
+  /** Possible gain divided by possible loss, both after fees and slippage. */
   rr: number;
+  zone: EntryZone;
+}
+
+export interface FuturesSignal extends Plan {
+  /** Open time of the closed 15m candle that completed the signal. */
+  time: number;
   /** Worst price that is still worth entering at. */
   limit: number;
   /** 0..100: how many of the rule's supporting factors are present. Not a win chance. */
   strength: number;
   parts: StrengthPart[];
-  /** Short name, e.g. "CHoCH صعودی". */
   title: string;
   reasons: string[];
-  /** The price area the signal is built on. */
-  level: { low: number; high: number; name: string };
+}
+
+/** Where to wait: the plan is what an entry at that zone would roughly look like. */
+export interface WaitPlan extends Plan {
+  /** Price is at the zone already; only the reversal candle is missing. */
+  reached: boolean;
 }
 
 export interface TradeRecord {
@@ -65,54 +67,49 @@ export interface TradeRecord {
 }
 export const NO_RECORD: TradeRecord = { trades: 0, wins: 0, sumR: 0 };
 
-/** Outcome of one rule on one coin. */
-export interface RuleResult {
-  /** A signal of the last few candles that is still open. */
-  signal: FuturesSignal | null;
-  /** Why there is no signal now. */
-  note: string;
-  record: TradeRecord;
-}
-
 export interface Check {
   label: string;
-  /** null = not looked at, because an earlier condition already failed. */
+  /** null = no opinion, or not looked at because an earlier condition failed. */
   ok: boolean | null;
   detail: string;
 }
 
-export interface Zone {
-  low: number;
-  high: number;
-  /** 0..100 */
-  score: number;
-  timeframe: Timeframe;
+export interface TrendReading {
+  direction: TrendDirection;
+  why: string;
 }
+export type Trends = Record<"1d" | "4h" | "1h", TrendReading | null>;
 
-export type Alignment = "long" | "short" | null;
-
-export interface MtfView {
-  daily: TrendDirection | null;
-  h4: TrendDirection | null;
-  dailyWhy: string;
-  h4Why: string;
-  aligned: Alignment;
-  supports: Zone[];
-  resistances: Zone[];
+export interface FuturesView {
+  trends: Trends;
+  /** The only direction that may be traded; null = daily and 4h disagree. */
+  side: Side | null;
+  /** A signal of the last few candles that is still open. */
+  signal: FuturesSignal | null;
+  wait: WaitPlan | null;
+  /** Why there is no signal now. */
+  note: string;
   checks: Check[];
+  record: TradeRecord;
 }
 
-interface Base {
-  symbol: string;
-  ok: true;
-  lastClose: number;
+/** Trend lines that hold right now, per timeframe; the same ones the chart draws. */
+export type TrendLines = Record<LineTimeframe, TrendLine[]>;
+
+/** `lines` is also there for a coin that is too new for the strategy. */
+export type FuturesResult =
+  | ({ symbol: string; ok: true; lastClose: number; lines: TrendLines } & FuturesView)
+  | { symbol: string; ok: false; error: string; retryable: boolean; lines?: TrendLines };
+
+export interface BacktestComparison {
+  coins: number;
+  days: number;
+  current: TradeRecord;
+  short: TradeRecord;
 }
-export type PatternsResult = Base & { strategy: "patterns"; timeframe: Timeframe; rules: Record<PatternId, RuleResult> };
-export type MtfResult = Base & { strategy: "mtf"; view: MtfView; rule: RuleResult };
-export type FuturesResult = PatternsResult | MtfResult | { symbol: string; ok: false; error: string; retryable: boolean };
 
 export interface FuturesResponse {
   results: FuturesResult[];
-  /** Same rules on large coins, per rule; null while it is still being computed. */
-  pool: Record<string, TradeRecord> | null;
+  /** The rule on large coins with both window sets; null while it is still being computed. */
+  backtest: BacktestComparison | null;
 }

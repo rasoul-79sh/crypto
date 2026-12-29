@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CandleChart, type ChartPlan } from "@/components/chart/CandleChart";
+import { LineBadge } from "@/components/futures/bits";
 import { FuturesPanel } from "@/components/futures/FuturesPanel";
 import { PositionsPanel } from "@/components/signal/PositionsPanel";
 import { SignalPanel } from "@/components/signal/SignalPanel";
@@ -27,7 +28,7 @@ import { buildHigher } from "@/lib/analysis/pivots";
 import { rsiDataProblem } from "@/lib/candles";
 import { EMA_PERIOD, useIndicatorSettings } from "@/lib/indicator-settings";
 import { IndicatorToolbar } from "@/components/chart/IndicatorToolbar";
-import { useFuturesSettings } from "@/lib/futures/settings";
+import { findTrendLines, hasTrendLines } from "@/lib/futures/trendlines";
 import { verdictOf } from "@/lib/futures/view";
 import { usePositions } from "@/lib/my-positions";
 import { formatCompact, formatPercent, formatPrice } from "@/lib/format";
@@ -99,15 +100,22 @@ export function CoinView({
 
   // Buy / wait / avoid: spot only, because the rules only know buying.
   const isSpot = market === "spot";
+  // Futures trend lines of 15m, 1h and 4h; other charts keep the line of the trend analysis.
+  const trendLines = useMemo(() => (!isSpot && hasTrendLines(timeframe) ? findTrendLines(closed, timeframe) : null), [isSpot, timeframe, closed]);
   const { signal, error: signalError } = useSpotSignal(isSpot && info ? symbol : null, timeframe);
   const allPositions = usePositions();
   const positions = useMemo(() => (isSpot ? allPositions.filter((p) => p.symbol === symbol) : []), [allPositions, isSpot, symbol]);
-  // Futures: the strategy the user picked. Drawn from the closed-candle signal, not from every tick.
-  const { strategy, patterns } = useFuturesSettings();
+  // Futures: buy / sell / wait / stay out, with the zone to wait for drawn on the chart.
   const wantsFutures = !isSpot && info !== null;
   const futuresSymbols = useMemo(() => (wantsFutures ? [symbol] : NO_SYMBOLS), [wantsFutures, symbol]);
-  const futures = useFuturesSignals(futuresSymbols, NO_SYMBOLS, strategy, timeframe, true);
-  const futuresSignal = useMemo(() => (isSpot ? null : (verdictOf(futures.results[symbol], patterns, Number.NaN)?.planned ?? null)), [isSpot, futures.results, symbol, patterns]);
+  const futures = useFuturesSignals(futuresSymbols, NO_SYMBOLS, true);
+  const futuresResult = isSpot ? undefined : futures.results[symbol];
+  const livePrice = candles.forming?.close ?? live?.price ?? info?.lastPrice ?? Number.NaN;
+  const futuresNow = verdictOf(futuresResult, livePrice);
+  // New object only when what is drawn changes, not on every price tick.
+  const drawnSignal = futuresNow?.signal ?? null;
+  const drawnWait = futuresNow?.wait ?? null;
+  const futuresView = useMemo(() => ({ signal: drawnSignal, wait: drawnWait }), [drawnSignal, drawnWait]);
   const chartCandles = useMemo(() => (candles.forming ? [...closed, candles.forming] : closed), [closed, candles.forming]);
   const firstCandle = closed[0]?.time ?? 0;
   const chartPlan = useMemo((): ChartPlan => {
@@ -123,14 +131,28 @@ export function CoinView({
       );
       plan.boxes.push({ from: Math.max(firstCandle, Math.floor(p.boughtAt / step) * step), entry: p.price, stop: p.stop, target: p.target });
     }
-    if (futuresSignal) {
-      const f = futuresSignal;
+    const f = futuresView?.signal;
+    const w = futuresView?.wait;
+    if (f) {
       plan.lines.push(
         { price: f.entry, title: f.side === "long" ? "ورود LONG" : "ورود SHORT", tone: "entry" },
         { price: f.target, title: "حد سود", tone: "target" },
         { price: f.stop, title: "حد ضرر", tone: "stop" },
       );
       plan.boxes.push({ from: Math.max(firstCandle, Math.floor(f.time / step) * step), entry: f.entry, stop: f.stop, target: f.target });
+    }
+    if (w) {
+      const act = w.side === "long" ? "خرید" : "فروش";
+      plan.zones = [
+        {
+          low: w.zone.low,
+          high: w.zone.high,
+          side: w.side,
+          text: w.reached ? `ناحیه ${act}: منتظر کندل برگشتی ۱۵ دقیقه` : `ناحیه ${act}: صبر کن تا قیمت به این‌جا برسد`,
+          show: [w.stop, w.target],
+        },
+      ];
+      plan.lines.push({ price: w.target, title: "حد سود احتمالی", tone: "target" }, { price: w.stop, title: "حد ضرر احتمالی", tone: "stop" });
     }
     if (!signal) return plan;
     if (signal.verdict === "buy" && signal.plan) {
@@ -146,7 +168,7 @@ export function CoinView({
       for (const c of signal.conditions) plan.lines.push({ price: c.trigger, title: c.kind === "breakout" ? "ورود با شکست" : "ورود در برگشت", tone: "wait" });
     }
     return plan;
-  }, [positions, signal, futuresSignal, timeframe, firstCandle]);
+  }, [positions, signal, futuresView, timeframe, firstCandle]);
 
   // Indicators: the closed part is computed once per candle, a live tick only adds one step.
   const formingClose = candles.forming?.close ?? null;
@@ -169,7 +191,7 @@ export function CoinView({
     router.replace(`${pathname}?tf=${tf}`, { scroll: false });
   };
 
-  const price = candles.forming?.close ?? live?.price ?? info?.lastPrice ?? Number.NaN;
+  const price = livePrice;
   const change = live?.changePercent ?? info?.changePercent24h ?? Number.NaN;
   const quoteVol = live && Number.isFinite(live.quoteVolume) ? live.quoteVolume : info?.quoteVolume24h ?? Number.NaN;
   const tick = info?.tickSize ?? 0;
@@ -223,22 +245,25 @@ export function CoinView({
         </div>
       </section>
 
-      {/* Toolbar */}
-      <section className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
-          <TimeframeSelector value={timeframe} onChange={changeTf} />
-          {analysis.result && <TrendBadge direction={analysis.result.trend.direction} size="lg" />}
-        </div>
-        <CandleCountdown timeframe={timeframe} />
-      </section>
-
       {isSpot ? (
         <div className="grid items-start gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
           <SignalPanel signal={signal} error={signalError} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} />
           <PositionsPanel symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} signal={signal} candles={chartCandles} positions={positions} />
         </div>
       ) : (
-        <FuturesPanel data={futures} symbol={symbol} base={info?.base ?? ""} price={price} tickSize={tick} timeframe={timeframe} />
+        <FuturesPanel
+          result={futuresResult}
+          verdict={futuresNow}
+          error={futures.error}
+          backtest={futures.backtest}
+          base={info?.base ?? ""}
+          price={price}
+          tickSize={tick}
+          onShowChart={() => {
+            if (timeframe !== "15m") changeTf("15m");
+            chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        />
       )}
 
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -277,9 +302,22 @@ export function CoinView({
               ]}
             />
           )}
+          {/* Timeframe, trend and countdown, right on top of the candles */}
+          <div ref={chartBox} className="flex scroll-mt-20 flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/5 px-3 py-2.5 sm:px-4">
+            <TimeframeSelector value={timeframe} onChange={changeTf} />
+            {analysis.result && <TrendBadge direction={analysis.result.trend.direction} size="lg" />}
+            <span className="ms-auto sm:order-last">
+              <CandleCountdown timeframe={timeframe} />
+            </span>
+            {trendLines && closed.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                خط روند:
+                {trendLines.length > 0 ? trendLines.map((l) => <LineBadge key={l.direction} line={l} />) : " در این تایم‌فریم نیست"}
+              </span>
+            )}
+          </div>
           <div
-            ref={chartBox}
-            className={`relative scroll-mt-20 ${settings.rsi.visible ? "h-[max(440px,72svh)] sm:h-[720px]" : "h-[max(360px,60svh)] sm:h-[560px]"}`}
+            className={`relative ${settings.rsi.visible ? "h-[max(440px,72svh)] sm:h-[720px]" : "h-[max(360px,60svh)] sm:h-[560px]"}`}
           >
             {candles.error ? (
               <div className="absolute inset-0 grid place-items-center p-6">
@@ -297,6 +335,7 @@ export function CoinView({
                   rsi={settings.rsi.visible ? { values: rsiBase.values, live: rsiLive } : null}
                   rsiPeriod={rsiPeriod}
                   showZones={settings.levels.visible}
+                  trendLines={trendLines}
                   reversals={chartReversals}
                   focus={focus}
                   plan={chartPlan}
@@ -324,8 +363,7 @@ export function CoinView({
                   chartBox.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                 }}
               />
-              {/* On futures "strategy 1 / 2" are the names of the signal strategies. */}
-              <TrendPanel analysis={analysis.result} tickSize={tick} title={isSpot ? undefined : "تشخیص روند"} />
+              <TrendPanel analysis={analysis.result} tickSize={tick} title={isSpot ? undefined : "تشخیص روند"} lines={trendLines} />
               <LevelsPanel analysis={analysis.result} tickSize={tick} price={price} title={isSpot ? undefined : "حمایت و مقاومت"} />
             </>
           ) : (

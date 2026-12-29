@@ -1,4 +1,4 @@
-import type { AnalysisResult } from "@/lib/analysis/types";
+import type { AnalysisResult, TrendLine } from "@/lib/analysis/types";
 import { formatPrice, formatTime } from "@/lib/format";
 import { TrendBadge } from "@/components/ui/TrendBadge";
 
@@ -11,9 +11,20 @@ const LABEL_FA: Record<string, string> = {
   EL: "کف برابر",
 };
 
-export function TrendPanel({ analysis, tickSize, title = "استراتژی ۱: تشخیص روند" }: { analysis: AnalysisResult; tickSize: number; title?: string }) {
+/** `lines` = the lines drawn on the chart instead of the one of the analysis (futures). */
+export function TrendPanel({
+  analysis,
+  tickSize,
+  title = "استراتژی ۱: تشخیص روند",
+  lines = null,
+}: {
+  analysis: AnalysisResult;
+  tickSize: number;
+  title?: string;
+  lines?: TrendLine[] | null;
+}) {
   const t = analysis.trend;
-  const line = t.trendLine;
+  const shown = lines ?? (t.trendLine ? [t.trendLine] : []);
   const recent = t.swings.filter((s) => s.label).slice(-6).reverse();
   return (
     <div className="glass rounded-2xl p-4 sm:p-5">
@@ -70,28 +81,30 @@ export function TrendPanel({ analysis, tickSize, title = "استراتژی ۱: �
 
       <div className="mt-4 rounded-xl border border-white/5 bg-black/20 p-3 text-xs">
         <p className="mb-2 font-semibold text-slate-300">خط روند</p>
-        {line ? (
-          <ul className="space-y-1 text-slate-400">
-            <li>
-              جهت: <b className={line.direction === "up" ? "text-emerald-400" : "text-rose-400"}>{line.direction === "up" ? "صعودی (اتصال کف‌ها)" : "نزولی (اتصال سقف‌ها)"}</b>
-            </li>
-            <li>
-              نقطه اول: <span className="num text-slate-200">{formatPrice(line.from.price, tickSize)}</span> · {formatTime(line.from.time)}
-            </li>
-            <li>
-              نقطه دوم: <span className="num text-slate-200">{formatPrice(line.to.price, tickSize)}</span> · {formatTime(line.to.time)}
-            </li>
-            <li>
-              قیمت خط در کندل جاری: <span className="num text-slate-200">{formatPrice(line.extendedTo.price, tickSize)}</span>
-            </li>
-            <li>
-              تعداد برخورد: <span className="num text-slate-200">{line.touches}</span>
-              {!line.validated && <span className="mr-2 text-amber-400">(تأیید کامل با کندل‌ها نشد — خط‌چین)</span>}
-            </li>
-          </ul>
+        {shown.length > 0 ? (
+          shown.map((line) => (
+            <ul key={line.direction} className="space-y-1 text-slate-400 not-first-of-type:mt-3 not-first-of-type:border-t not-first-of-type:border-white/5 not-first-of-type:pt-3">
+              <li>
+                جهت: <b className={line.direction === "up" ? "text-emerald-400" : "text-rose-400"}>{line.direction === "up" ? "صعودی (اتصال کف‌ها)" : "نزولی (اتصال سقف‌ها)"}</b>
+              </li>
+              <li>
+                نقطه اول: <span className="num text-slate-200">{formatPrice(line.from.price, tickSize)}</span> · {formatTime(line.from.time)}
+              </li>
+              <li>
+                نقطه دوم: <span className="num text-slate-200">{formatPrice(line.to.price, tickSize)}</span> · {formatTime(line.to.time)}
+              </li>
+              <li>
+                قیمت خط در کندل جاری: <span className="num text-slate-200">{formatPrice(line.extendedTo.price, tickSize)}</span>
+              </li>
+              <li>
+                تعداد برخورد: <span className="num text-slate-200">{line.touches}</span>
+                {!line.validated && <span className="mr-2 text-amber-400">({lines ? "با برخورد سوم تأیید می‌شود — خط‌چین" : "تأیید کامل با کندل‌ها نشد — خط‌چین"})</span>}
+              </li>
+            </ul>
+          ))
         ) : (
           <p className="text-slate-500">
-            {t.direction === "neutral" ? "در وضعیت خنثی خط روند رسم نمی‌شود." : "خط روند معتبری یافت نشد."}
+            {!lines && t.direction === "neutral" ? "در وضعیت خنثی خط روند رسم نمی‌شود." : "خط روند معتبری یافت نشد."}
           </p>
         )}
       </div>

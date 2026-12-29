@@ -1,10 +1,12 @@
 import type { Candle } from "@/lib/types";
-import type { FuturesSignal, RuleResult, Side, StrengthPart, TradeRecord } from "./types";
+import type { FuturesSignal, Side, StrengthPart, TradeRecord } from "./types";
 
 /** Assumed taker fee of one side. */
 export const FEE = 0.0006;
 /** Assumed worse fill of one market order. */
 export const SLIPPAGE = 0.0005;
+/** Cost of getting in and out, as a share of the price. */
+export const ROUND_TRIP = 2 * (FEE + SLIPPAGE);
 /** A trade that reached nothing by then is closed at the market. */
 export const MAX_HOLD = 60;
 /** A signal is offered for this many closed candles; after that the entry is gone. */
@@ -99,16 +101,3 @@ export function recordOf(trades: Trade[]): TradeRecord {
 }
 export const addRecords = (a: TradeRecord, b: TradeRecord): TradeRecord => ({ trades: a.trades + b.trades, wins: a.wins + b.wins, sumR: a.sumR + b.sumR });
 
-/** What a replay means for someone who looks now. */
-export function toResult(r: Replay, last: number, none: string): RuleResult {
-  const record = recordOf(r.trades);
-  if (!r.open) return { signal: null, note: none, record };
-  const age = last - r.open.index;
-  if (age < FRESH) return { signal: r.open.signal, note: "", record };
-  const s = r.open.signal;
-  return {
-    signal: null,
-    note: `${s.title} ${age.toLocaleString("fa-IR")} کندل پیش داده شده و هنوز باز است؛ برای ورود دیر شده و سیگنال تکراری داده نمی‌شود.`,
-    record,
-  };
-}

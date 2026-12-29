@@ -48,7 +48,7 @@ export function Dashboard({
 
   const { data, partial, error, loading } = useMarkets(market, initial);
   const symbols = useMemo(() => (partial ? NO_SYMBOLS : (data?.items.map((m) => m.symbol) ?? NO_SYMBOLS)), [data, partial]);
-  // Futures: the signal board of the chosen strategy, or the market table. Spot always has the table.
+  // Futures: the signal board, or the market table. Spot always has the table.
   const futures = useFuturesSettings();
   const board = market === "futures" && futures.view === "signals";
   /** The table's scans rest while the board is shown, so its signals arrive sooner. */
@@ -154,10 +154,10 @@ export function Dashboard({
           <p className="text-xs font-semibold tracking-widest text-sky-400">{market.toUpperCase()} · TOOBIT</p>
           <h1 className="mt-1 text-xl font-extrabold text-white sm:text-3xl">{MARKET_TITLE[market]}</h1>
           <p className="mt-1 text-xs leading-6 text-slate-400 sm:text-sm">
-            ۵۰۰ ارز برتر قابل معامله براساس حجم ۲۴ ساعته · تحلیل روی کندل‌های بسته‌شده{board && futures.strategy === "mtf" ? "" : ` تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}`}
+            ۵۰۰ ارز برتر قابل معامله براساس حجم ۲۴ ساعته · تحلیل روی کندل‌های بسته‌شده{board ? "" : ` تایم‌فریم ${TIMEFRAME_LABEL[timeframe]}`}
           </p>
         </div>
-        {!(board && futures.strategy === "mtf") && <TimeframeSelector value={timeframe} onChange={changeTf} />}
+        {!board && <TimeframeSelector value={timeframe} onChange={changeTf} />}
       </section>
 
       {market === "futures" && (
@@ -182,7 +182,7 @@ export function Dashboard({
       )}
 
       {board && data ? (
-        <FuturesBoard items={data.items} ready={!partial} timeframe={timeframe} />
+        <FuturesBoard items={data.items} ready={!partial} />
       ) : (
         <>
           <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">

@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { bigTrends, runMtf } from "@/lib/futures/mtf";
-import { choosePattern, runPatterns } from "@/lib/futures/patterns";
-import { readStructure, trendAt } from "@/lib/futures/structure";
+import { backtest, MIN_RR, pullbackRule, runPullback, trendReader, type FuturesCandles } from "@/lib/futures/pullback";
+import { readTrend } from "@/lib/futures/structure";
 import { FRESH, liveState, replay } from "@/lib/futures/trade";
-import { NO_RECORD, PATTERN_IDS, type FuturesSignal, type PatternId, type RuleResult, type TradeRecord } from "@/lib/futures/types";
+import { NO_RECORD, SHORT_WINDOWS, WINDOWS, type FuturesResult, type FuturesSignal, type WaitPlan } from "@/lib/futures/types";
+import { findTrendLines, LINE_WINDOW } from "@/lib/futures/trendlines";
+import { distanceTo, verdictOf } from "@/lib/futures/view";
 import { TIMEFRAME_MS, type Candle, type Timeframe } from "@/lib/types";
 
 const M15 = TIMEFRAME_MS["15m"];
 const START = Date.UTC(2024, 0, 1);
+const DAYS = 100;
 
 /** Random walk on 15m with a fixed seed. */
 function walk(seed: number, n: number, drift = 0, vol = 0.004): Candle[] {
@@ -35,6 +37,10 @@ function group(c: Candle[], tf: Timeframe): Candle[] {
   }
   return out;
 }
+const market = (all: Candle[], n = all.length): FuturesCandles => {
+  const c = all.slice(0, n);
+  return { "1d": group(c, "1d"), "4h": group(c, "4h"), "1h": group(c, "1h"), "15m": c.slice(-1000) };
+};
 /** Candles whose closes follow straight legs between the given prices, 5 per leg. */
 function legs(points: number[], wick = 0.3): Candle[] {
   const out: Candle[] = [];
@@ -47,36 +53,162 @@ function legs(points: number[], wick = 0.3): Candle[] {
   }
   return out;
 }
-const mirror = (c: Candle[], about = 200): Candle[] => c.map((x) => ({ ...x, open: about - x.open, close: about - x.close, high: about - x.low, low: about - x.high }));
+const mirror = (c: Candle[], about = 250): Candle[] => c.map((x) => ({ ...x, open: about - x.open, close: about - x.close, high: about - x.low, low: about - x.high }));
+const zone = { low: 95, high: 96, score: 60, name: "z" };
 const signal = (o: Partial<FuturesSignal> = {}): FuturesSignal => ({
-  side: "long", timeframe: "1h", time: 0, entry: 100, stop: 95, target: 110, rr: 2, limit: 101, strength: 50, parts: [], title: "x", reasons: [], level: { low: 1, high: 1, name: "" }, ...o,
+  side: "long", time: 0, entry: 100, stop: 95, target: 110, targetName: "", rr: 2, limit: 101, strength: 50, parts: [], title: "x", reasons: [], zone, ...o,
 });
-const rule = (s: FuturesSignal | null): RuleResult => ({ signal: s, note: "", record: NO_RECORD });
 
-describe("market structure", () => {
-  it("reads HH+HL as up, LH+LL as down, and a broken structure as sideways", () => {
-    const up = legs([100, 110, 105, 116, 111, 122, 117, 126]);
-    expect(trendAt(readStructure(up, 2), up.length - 1)?.direction).toBe("up");
-    const down = mirror(up);
-    expect(trendAt(readStructure(down, 2), down.length - 1)?.direction).toBe("down");
-    const broken = legs([100, 110, 105, 116, 111, 122, 117, 126, 108]);
-    expect(trendAt(readStructure(broken, 2), broken.length - 1)?.direction).toBe("neutral");
+describe("trend of the last candles", () => {
+  const up = legs([100, 110, 105, 116, 111, 122, 117, 126]);
+  it("reads rising and falling structure, and is neutral in a range", () => {
+    expect(readTrend(up)?.direction).toBe("up");
+    expect(readTrend(mirror(up))?.direction).toBe("down");
+    expect(readTrend(legs([100, 110, 100, 110, 100, 110, 100, 105]))?.direction).toBe("neutral");
   });
-  it("calls the first break against the structure CHoCH and the next one BOS", () => {
-    const c = legs([100, 110, 105, 116, 111, 122, 105, 112, 98]);
-    const b = readStructure(c, 2).breaks.map((x) => `${x.kind}${x.dir}`);
-    expect(b.slice(-2)).toEqual(["CHoCH-1", "BOS-1"]);
+  it("says nothing about too few candles", () => {
+    expect(readTrend(up.slice(0, 29))).toBeNull();
   });
-  it("never changes what it said earlier when candles are added", () => {
-    const c = walk(4242, 800);
-    const all = readStructure(c, 2);
-    for (const n of [200, 333, 512, 700]) {
-      const part = readStructure(c.slice(0, n), 2);
-      expect(all.known.slice(0, n)).toEqual(part.known);
-      expect(all.breaks.filter((b) => b.index < n).map((b) => [b.index, b.kind, b.dir])).toEqual(part.breaks.map((b) => [b.index, b.kind, b.dir]));
-      expect(trendAt(all, n - 1)).toEqual(trendAt(part, n - 1));
+  it("looks at exactly the chosen number of closed candles", () => {
+    const m = market(walk(77, 96 * DAYS));
+    const now = START + 96 * DAYS * M15;
+    const cut = { "1d": m["1d"].slice(-WINDOWS["1d"]), "4h": m["4h"].slice(-WINDOWS["4h"]), "1h": m["1h"].slice(-WINDOWS["1h"]) };
+    expect(trendReader(cut)(now)).toEqual(trendReader(m)(now));
+    // A candle that is still open at `now` is ignored.
+    expect(trendReader(m)(now - 1)).toEqual(trendReader({ ...m, "1d": m["1d"].slice(0, -1), "4h": m["4h"].slice(0, -1), "1h": m["1h"].slice(0, -1) })(now));
+  });
+});
+
+describe("trend lines", () => {
+  // Lows on 100, 110, 120: exactly one straight line under them.
+  const up = legs([112, 100, 122, 110, 132, 120, 140, 134]);
+  it("joins rising lows and falling highs, and counts the touches", () => {
+    const line = findTrendLines(up, "15m").find((l) => l.direction === "up");
+    expect(line).toMatchObject({ touches: 3, validated: true });
+    expect(line!.from.price).toBeCloseTo(99.7, 5);
+    const down = findTrendLines(mirror(up), "15m").find((l) => l.direction === "down");
+    expect(down).toMatchObject({ touches: 3, validated: true });
+  });
+  it("drops the line once a candle closed through it", () => {
+    const end = up[up.length - 1];
+    const crash = { ...end, time: end.time + M15, open: 134, high: 134, low: 104, close: 105 };
+    expect(findTrendLines([...up, crash], "15m").some((l) => l.direction === "up")).toBe(false);
+  });
+  it("finds none in a flat range or in too few candles", () => {
+    expect(findTrendLines(legs([100, 110, 100, 110, 100, 110, 100, 105]), "15m")).toEqual([]);
+    expect(findTrendLines(up.slice(0, 29), "15m")).toEqual([]);
+  });
+  it("never has a close beyond it, and does not depend on how much history is loaded", () => {
+    let lines = 0;
+    for (let k = 0; k < 200; k++) {
+      const c = walk(k * 313 + 9, 400);
+      const found = findTrendLines(c, "15m");
+      expect(findTrendLines(c.slice(-LINE_WINDOW), "15m")).toEqual(found);
+      for (const l of found) {
+        lines++;
+        const d = l.direction === "up" ? 1 : -1;
+        const slope = (l.to.price - l.from.price) / (l.to.time - l.from.time);
+        expect(d * slope).toBeGreaterThan(0);
+        for (const x of c.filter((x) => x.time >= l.from.time)) expect(d * (x.close - (l.from.price + slope * (x.time - l.from.time)))).toBeGreaterThan(-2);
+      }
     }
+    expect(lines).toBeGreaterThan(50);
   });
+});
+
+describe("pullback strategy", () => {
+  it("only trades with both big trends, after a turning candle, at 1.5 or better after costs", () => {
+    const sides = new Set<string>();
+    let signals = 0;
+    let blocked = 0;
+    for (let k = 0; k < 12; k++) {
+      const m = market(walk(k * 911 + 7, 96 * DAYS, [0, 3e-5, -3e-5][k % 3]));
+      const { look, trendsAt } = pullbackRule(m);
+      const c = m["15m"];
+      for (let i = 100; i < c.length; i++) {
+        const s = look(i).signal;
+        const side = trendsAt(c[i].time + M15).side;
+        if (!side) {
+          blocked++;
+          expect(s).toBeNull();
+        }
+        if (!s) continue;
+        signals++;
+        sides.add(s.side);
+        const d = s.side === "long" ? 1 : -1;
+        expect(s.side).toBe(side);
+        expect(s.rr).toBeGreaterThanOrEqual(MIN_RR);
+        expect(d * (s.target - s.entry)).toBeGreaterThan(0);
+        expect(d * (s.stop - (d > 0 ? s.zone.low : s.zone.high))).toBeLessThan(0); // stop behind the zone
+        expect(d * (c[i].close - (c[i].high + c[i].low) / 2)).toBeGreaterThan(0); // the candle turned our way
+        expect(s.strength).toBeGreaterThanOrEqual(0);
+        expect(s.strength).toBeLessThanOrEqual(100);
+      }
+    }
+    expect(signals).toBeGreaterThan(20);
+    expect(blocked).toBeGreaterThan(1000);
+    expect([...sides].sort()).toEqual(["long", "short"]);
+  }, 60_000);
+
+  it("while waiting, shows a zone on the correct side of the price with room to a target", async () => {
+    let waits = 0;
+    for (let k = 0; k < 40; k++) {
+      const c = walk(k * 577 + 3, 96 * DAYS + k * 5, k % 2 ? 3e-5 : -3e-5);
+      const v = await runPullback(market(c));
+      if (!v.signal) expect(v.note).not.toBe("");
+      if (!v.side) expect(v.wait).toBeNull();
+      if (!v.wait) continue;
+      waits++;
+      const w = v.wait;
+      const d = w.side === "long" ? 1 : -1;
+      const price = c[c.length - 1].close;
+      expect(w.side).toBe(v.side);
+      expect(w.rr).toBeGreaterThanOrEqual(MIN_RR);
+      expect(d * (price - (d > 0 ? w.zone.low : w.zone.high))).toBeGreaterThan(0);
+      expect(d * (w.entry - w.stop)).toBeGreaterThan(0);
+      expect(d * (w.target - w.entry)).toBeGreaterThan(0);
+    }
+    expect(waits).toBeGreaterThan(8);
+  }, 60_000);
+
+  it("does not change a signal later (no repainting) and never repeats an open one", async () => {
+    let seen = 0;
+    for (const seed of [31, 991, 4242, 777, 58]) {
+      const c = walk(seed, 96 * DAYS, 3e-5);
+      let before: FuturesSignal | null = null;
+      for (let n = c.length - 120; n <= c.length; n++) {
+        const now = (await runPullback(market(c, n))).signal;
+        if (now) {
+          seen++;
+          expect(now.time).toBeGreaterThan(c[n - 1].time - FRESH * M15);
+          // Either the very same signal, or a new one; never the same one with other numbers.
+          if (before?.time === now.time) expect([now.entry, now.stop, now.target, now.strength]).toEqual([before.entry, before.stop, before.target, before.strength]);
+        }
+        before = now;
+      }
+    }
+    expect(seen).toBeGreaterThan(3);
+  }, 60_000);
+
+  it("finds no edge in pure chance, with either candle count (no look-ahead)", async () => {
+    for (const windows of [WINDOWS, SHORT_WINDOWS]) {
+      let trades = 0;
+      let sumR = 0;
+      for (let k = 0; k < 40; k++) {
+        const { record } = await backtest(market(walk(k * 7717 + 13, 96 * DAYS)), windows, 100);
+        trades += record.trades;
+        sumR += record.sumR;
+      }
+      expect(trades).toBeGreaterThan(40);
+      expect(sumR / trades).toBeLessThan(0.2);
+    }
+  }, 60_000);
+
+  it("stays out when there is too little history", async () => {
+    const v = await runPullback(market(walk(5, 96 * 20)));
+    expect(v.side).toBeNull();
+    expect(v.signal).toBeNull();
+  }, 60_000);
 });
 
 describe("replay", () => {
@@ -96,155 +228,32 @@ describe("replay", () => {
       expect(t.r).toBeLessThan(2);
     }
   });
-  it("does not repeat a signal while its position is open, but turns around on an opposite one", async () => {
-    const r = await replay(flat(8), 0, (i) => (i === 1 || i === 3 ? signal() : i === 5 ? signal({ side: "short", stop: 105, target: 90 }) : null));
-    expect(r.trades).toHaveLength(1);
-    expect(r.trades[0].exit).toBe("flip");
-    expect(r.open).toMatchObject({ index: 5, signal: { side: "short" } });
+  it("does not repeat a signal while its position is open", async () => {
+    const r = await replay(flat(8), 0, (i) => (i === 1 || i === 3 ? signal() : null));
+    expect(r.trades).toHaveLength(0);
+    expect(r.open?.index).toBe(1);
   });
 });
 
-describe("strategy 1", () => {
-  const seeds = Array.from({ length: 12 }, (_, k) => k * 7717 + 13);
-  it("gives valid plans in both directions for every pattern, and no edge on pure chance", async () => {
-    const total: Record<string, TradeRecord> = {};
-    const sides: Record<string, Set<string>> = {};
-    for (const seed of seeds) {
-      const c = walk(seed, 1000);
-      for (const [id, r] of Object.entries(await runPatterns(c, "15m"))) {
-        const t = (total[id] ??= { trades: 0, wins: 0, sumR: 0 });
-        t.trades += r.record.trades;
-        t.wins += r.record.wins;
-        t.sumR += r.record.sumR;
-      }
-      for (let n = 200; n < 1000; n += 40) {
-        const rules = await runPatterns(c.slice(0, n), "15m");
-        for (const id of PATTERN_IDS) {
-          const s = rules[id].signal;
-          if (!s) continue;
-          (sides[id] ??= new Set()).add(s.side);
-          const d = s.side === "long" ? 1 : -1;
-          expect(d * (s.entry - s.stop)).toBeGreaterThan(0);
-          expect(d * (s.target - s.entry)).toBeGreaterThan(0);
-          expect(s.rr).toBeGreaterThanOrEqual(1.5 - 1e-9);
-          expect(s.rr).toBeLessThanOrEqual(2 + 1e-9);
-          expect(s.strength).toBeGreaterThanOrEqual(0);
-          expect(s.strength).toBeLessThanOrEqual(100);
-          expect(s.time).toBeGreaterThan(c[n - 1].time - FRESH * M15);
-        }
-      }
-    }
-    for (const id of PATTERN_IDS) {
-      expect(total[id].trades).toBeGreaterThan(20);
-      if (id !== "quasimodo") expect([...(sides[id] ?? [])].sort()).toEqual(["long", "short"]);
-      expect(total[id].sumR / total[id].trades).toBeLessThan(0.15); // costs only, no hidden look-ahead
-    }
+describe("what the page says", () => {
+  const wait: WaitPlan = { side: "long", entry: 96.2, stop: 94, target: 104, targetName: "", rr: 3, zone, reached: false };
+  const result = (o: object): FuturesResult => ({
+    symbol: "X", ok: true, lastClose: 100, trends: { "1d": null, "4h": null, "1h": null }, side: "long", signal: null, wait, note: "n", checks: [], record: NO_RECORD, lines: { "15m": [], "1h": [], "4h": [] }, ...o,
   });
-  it("finds a textbook Quasimodo on a level, in both directions", async () => {
-    const swings = Array.from({ length: 30 }, (_, k) => (k % 2 ? 110 : 125));
-    // …level at 110, fall to 80, shoulder 110, low 99, head 117, break to 92, back to 110, refused
-    const sell = legs([...swings, 125, 80, 110, 99, 117, 92, 110, 100]).slice(0, -4);
-    for (const [c, side] of [[sell, "short"], [mirror(sell, 250), "long"]] as const) {
-      const s = (await runPatterns(c, "15m")).quasimodo.signal;
-      expect(s?.side).toBe(side);
-      expect(s!.time).toBe(c[c.length - 1].time);
-      const head = side === "short" ? 117 : 133;
-      expect((side === "short" ? 1 : -1) * (s!.stop - head)).toBeGreaterThan(0); // stop behind the head
-      // One candle earlier price had only arrived at the level: no signal yet.
-      expect((await runPatterns(c.slice(0, -1), "15m")).quasimodo.signal).toBeNull();
-    }
+  it("buy, wait or stay out", () => {
+    expect(verdictOf(result({ signal: signal() }), 100)?.action).toBe("enter");
+    expect(verdictOf(result({}), 100)).toMatchObject({ action: "wait", wait });
+    expect(verdictOf(result({ side: null, wait: null }), 100)?.action).toBe("no");
+    expect(verdictOf(undefined, 100)).toBeNull();
   });
-  it("finds a liquidity sweep only when the candle closes back inside", async () => {
-    const swings = Array.from({ length: 30 }, (_, k) => (k % 2 ? 112 : 100));
-    const base = legs([...swings, 100, 118, 106, 117]);
-    const last = (close: number): Candle => ({ time: START + base.length * M15, open: 116.5, high: 120, low: Math.min(114, close), close, volume: 20 });
-    for (const flip of [false, true]) {
-      const run = async (close: number) => (await runPatterns(flip ? mirror([...base, last(close)], 220) : [...base, last(close)], "15m")).sweep.signal;
-      expect((await run(114.5))?.side).toBe(flip ? "long" : "short");
-      expect(await run(119.5)).toBeNull();
-    }
-  });
-  it("shows the same signal later as it did live (no repainting)", async () => {
-    const c = walk(991, 700);
-    for (let n = 300; n < 690; n += 13) {
-      const now = await runPatterns(c.slice(0, n), "15m");
-      const next = await runPatterns(c.slice(0, n + 1), "15m");
-      for (const id of PATTERN_IDS) {
-        const a = now[id].signal;
-        const b = next[id].signal;
-        if (a && b && a.time === b.time) expect(b).toEqual(a);
-      }
-    }
-  });
-  it("mixes the enabled patterns without contradiction", () => {
-    const base = { quasimodo: rule(null), structure: rule(null), sweep: rule(null) } as Record<PatternId, RuleResult>;
-    const long = signal({ time: 5 });
-    const short = signal({ time: 5, side: "short" });
-    expect(choosePattern({ ...base, sweep: rule(long), structure: rule(short) }, PATTERN_IDS).signal).toBeNull();
-    expect(choosePattern({ ...base, sweep: rule(long), structure: rule(short) }, ["sweep"]).signal?.side).toBe("long");
-    expect(choosePattern({ ...base, sweep: rule({ ...long, time: 4 }), structure: rule(short) }, PATTERN_IDS).signal?.side).toBe("short");
-    expect(choosePattern({ ...base, sweep: rule(long) }, ["quasimodo"]).signal).toBeNull();
-  });
-});
-
-describe("strategy 2", () => {
-  const market = (seed: number, drift: number) => {
-    const all = walk(seed, 96 * 160, drift, 0.006);
-    const until = (tf: Timeframe, now: number, limit: number) => group(all, tf).filter((c) => c.time + TIMEFRAME_MS[tf] <= now).slice(-limit);
-    return (now: number) => ({ d1: until("1d", now, 400), h4: until("4h", now, 700), h1: until("1h", now, 1000), m15: all.filter((c) => c.time + M15 <= now).slice(-1000) });
-  };
-  const END = START + 96 * 160 * M15;
-
-  it("only signals in the direction of both trends, at 1:2 or better", async () => {
-    let signals = 0;
-    let blocked = 0;
-    for (let k = 0; k < 12; k++) {
-      const drift = [0, 0.00002, -0.00002][k % 3];
-      const data = market(k * 911 + 7, drift)(END);
-      const { view, rule: r } = await runMtf(data, END);
-      if (!view.aligned) {
-        blocked++;
-        expect(r.signal).toBeNull();
-        expect(r.note).not.toBe("");
-      }
-      if (!r.signal) expect(r.note).not.toBe("");
-    }
-    for (let k = 0; k < 30 && signals < 3; k++) {
-      const at = market(k * 911 + 7, k % 2 ? 0.00003 : -0.00003);
-      for (let back = 0; back < 40; back++) {
-        const now = END - back * 12 * M15;
-        const data = at(now);
-        if (!bigTrends(data).at(now).aligned) continue;
-        const { view, rule: r } = await runMtf(data, now);
-        if (!r.signal) continue;
-        signals++;
-        const s = r.signal;
-        expect(s.side).toBe(view.aligned);
-        expect(s.rr).toBeGreaterThanOrEqual(2);
-        const d = s.side === "long" ? 1 : -1;
-        expect(d * (s.entry - s.stop)).toBeGreaterThan(0);
-        expect(d * (s.stop - (d > 0 ? s.level.low : s.level.high))).toBeLessThan(0); // behind the zone
-        expect(view.checks.every((c) => c.ok)).toBe(true);
-        break;
-      }
-    }
-    expect(blocked).toBeGreaterThan(0);
-    expect(signals).toBeGreaterThan(1);
-  });
-  it("has no trend without enough daily candles", async () => {
-    const data = market(5, 0)(START + 30 * 96 * M15);
-    const { view, rule: r } = await runMtf(data, START + 30 * 96 * M15);
-    expect(view.daily).toBeNull();
-    expect(r.signal).toBeNull();
-  });
-});
-
-describe("live state", () => {
-  it("cancels a signal once price left it", () => {
-    expect(liveState(signal(), 100)).toBe("open");
-    expect(liveState(signal(), 103)).toBe("far");
-    expect(liveState(signal(), 94)).toBe("stopped");
-    expect(liveState(signal(), 111)).toBe("done");
+  it("goes back to waiting when price left the signal, and drops a zone price fell through", () => {
+    for (const price of [94.5, 103, 111]) expect(verdictOf(result({ signal: signal() }), price)?.action).toBe("wait");
+    expect(verdictOf(result({}), 93)?.wait).toBeNull();
     expect(liveState(signal({ side: "short", stop: 105, target: 90, limit: 99 }), 97)).toBe("far");
+  });
+  it("measures the way to the zone", () => {
+    expect(distanceTo(wait, 100)).toBeCloseTo(4, 5);
+    expect(distanceTo(wait, 95.5)).toBe(0);
+    expect(distanceTo({ side: "short", zone }, 90)).toBeCloseTo(5.56, 1);
   });
 });

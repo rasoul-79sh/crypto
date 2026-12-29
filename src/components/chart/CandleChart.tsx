@@ -19,11 +19,11 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { PATTERN_SHORT, type ReversalSignal } from "@/lib/analysis/reversals";
-import type { AnalysisResult, PriceZone } from "@/lib/analysis/types";
+import type { AnalysisResult, PriceZone, TrendLine } from "@/lib/analysis/types";
 import { priceDecimals } from "@/lib/format";
 import type { Candle } from "@/lib/types";
 import { HighlightsPrimitive } from "./HighlightsPrimitive";
-import { PlanPrimitive } from "./PlanPrimitive";
+import { PlanPrimitive, type EntryArea } from "./PlanPrimitive";
 import { ZonesPrimitive, type ChartZone } from "./ZonesPrimitive";
 
 const UP = "#10b981";
@@ -58,6 +58,8 @@ export interface ChartPlan {
   lines: { price: number; title: string; tone: "entry" | "stop" | "target" | "wait" }[];
   /** `from` = open time (ms) of the candle the trade starts on. */
   boxes: { from: number; entry: number; stop: number; target: number }[];
+  /** Areas in which to enter, highlighted over the whole width. */
+  zones?: EntryArea[];
 }
 const NO_PLAN: ChartPlan = { lines: [], boxes: [] };
 const PLAN_COLOR = { entry: "#e2e8f0", stop: DOWN, target: UP, wait: "#38bdf8" };
@@ -95,6 +97,8 @@ export interface CandleChartProps {
   rsi: IndicatorLine | null;
   rsiPeriod: number;
   showZones: boolean;
+  /** Trend lines to draw instead of the one of the analysis; null = draw that one. */
+  trendLines?: TrendLine[] | null;
   /** Reversal candles to mark; empty = none. */
   reversals?: ReversalSignal[];
   /** Scrolls to this candle (open time) whenever the object changes. */
@@ -102,7 +106,7 @@ export interface CandleChartProps {
   plan?: ChartPlan;
 }
 
-export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones, reversals = NO_REVERSALS, focus = null, plan = NO_PLAN }: CandleChartProps) {
+export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema, rsi, rsiPeriod, showZones, trendLines = null, reversals = NO_REVERSALS, focus = null, plan = NO_PLAN }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -319,6 +323,33 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
   }, [closed, rsiValues]);
   useEffect(() => showLive(rsiRef.current, forming, rsi?.live), [closed, rsiValues, forming, rsi?.live]);
 
+  // Trend lines given from outside (futures), one series each.
+  const ownLines = trendLines !== null;
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !trendLines) return;
+    const series = trendLines.map((l) => {
+      const now = l.extendedTo.price;
+      const precision = priceDecimals(now, tickSize);
+      const s = chart.addSeries(LineSeries, {
+        color: l.direction === "up" ? UP : DOWN,
+        lineWidth: 3,
+        lineStyle: l.validated ? LineStyle.Solid : LineStyle.Dashed,
+        title: l.direction === "up" ? "خط روند صعودی" : "خط روند نزولی",
+        priceLineVisible: false,
+        crosshairMarkerVisible: false,
+        priceFormat: { type: "price", precision, minMove: tickSize > 0 ? tickSize : 10 ** -precision },
+        // The end of the line is always inside the picture.
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: now, maxValue: now } }),
+      });
+      s.setData([l.from, l.to, l.extendedTo].map((p) => ({ time: toChartTime(p.time), value: p.price })).filter((p, i, arr) => i === 0 || p.time > arr[i - 1].time));
+      return s;
+    });
+    return () => {
+      if (chartRef.current) series.forEach((s) => chart.removeSeries(s));
+    };
+  }, [trendLines, tickSize]);
+
   // Analysis overlays: trend line, swing labels and S/R zones.
   useEffect(() => {
     const trend = trendRef.current;
@@ -333,7 +364,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       return;
     }
 
-    const line = analysis.trend.trendLine;
+    const line = ownLines ? null : analysis.trend.trendLine;
     if (line) {
       const color = line.direction === "up" ? UP : DOWN;
       trend.applyOptions({ color, lineStyle: line.validated ? LineStyle.Solid : LineStyle.Dashed });
@@ -385,7 +416,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
       text: PATTERN_SHORT[r.pattern],
     }));
     markers.setMarkers([...swingMarkers, ...reversalMarkers].sort((a, b) => (a.time as number) - (b.time as number)));
-  }, [analysis, showZones, reversals]);
+  }, [analysis, showZones, reversals, ownLines]);
 
   // Frames around the reversal candles.
   useEffect(() => {
@@ -414,7 +445,7 @@ export function CandleChart({ closed, forming, analysis, tickSize, resetKey, ema
         axisLabelVisible: true,
       }),
     );
-    planRef.current?.setBoxes(plan.boxes.map((b) => ({ ...b, from: toChartTime(b.from) })));
+    planRef.current?.setBoxes(plan.boxes.map((b) => ({ ...b, from: toChartTime(b.from) })), plan.zones);
     return () => {
       if (candleRef.current) lines.forEach((l) => cs.removePriceLine(l));
     };

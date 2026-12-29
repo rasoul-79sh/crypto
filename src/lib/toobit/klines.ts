@@ -47,11 +47,11 @@ export async function getKlines(
   market: MarketType,
   symbol: string,
   timeframe: Timeframe,
-  options: { limit?: number; multiplier?: number; maxAgeMs?: number; priority?: Priority } = {},
+  options: { limit?: number; multiplier?: number; maxAgeMs?: number; priority?: Priority; /** Older history: candles up to this time. */ endTime?: number } = {},
 ): Promise<KlinesResponse> {
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_KLINE_LIMIT, 50), 1000);
   const multiplier = options.multiplier ?? 1;
-  const key = `${market}:${symbol}:${timeframe}:${limit}`;
+  const key = `${market}:${symbol}:${timeframe}:${limit}${options.endTime ? `:${options.endTime}` : ""}`;
 
   const split = await klineCache.getOrLoad(key, async () => {
     const now = Date.now();
@@ -59,7 +59,7 @@ export async function getKlines(
       symbol,
       interval: timeframe,
       limit,
-      endTime: now,
+      endTime: options.endTime ?? now,
     }, options.priority ?? "high");
     if (!Array.isArray(rows)) throw new Error("Unexpected kline payload");
     const parsed = rows
